@@ -1,8 +1,9 @@
 from p2_seguir_env import RoboboSeguirEnv
+from p3_comun import cargar_perfil
 import math
 
 
-env = RoboboSeguirEnv()
+env = RoboboSeguirEnv(cargar_perfil('perfiles/perfil_sim.json'))
 import numpy as np
 obs, _ = env.reset()
 for i in range(6):

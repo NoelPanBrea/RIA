@@ -5,6 +5,10 @@ Practica 1 - Entorno de Gymnasium para seguir al robot guia.
 El seguidor ve la pelota verde del guia con el modulo de blobs y tiene
 que mantenerla centrada y a buena distancia.
 
+P3: ademas detecta el carril en camera/image_raw (percepcion_carril.py).
+La camara, el carril, v/w y la seguridad se leen del perfil
+(perfiles/perfil_sim.json o perfil_real.json).
+
 Lanzar antes el puente:
     ros2 run robobo_ros2 robobo_container --ros-args \
          -p ip:=host.docker.internal -p modules:="['blob','sim']"
@@ -14,6 +18,7 @@ import math
 import time
 
 import numpy as np
+import cv2
 
 import gymnasium as gym
 from gymnasium import spaces
@@ -23,11 +28,16 @@ from rclpy.node import Node
 
 from std_msgs.msg import Int32MultiArray
 from geometry_msgs.msg import Twist
+from sensor_msgs.msg import Image
 
 # Interfaces propias del puente. El módulo sim las usa para hablar con
 # el simulador; no existen cuando se trabaja con el robot real.
 from robobo_ros2_interfaces.msg import BlobArray, RobotLocation
 from robobo_ros2_interfaces.srv import ResetSimulation
+
+from percepcion_carril import DetectorCarril, dibujar
+from p3_comun import (MemoriaCarril, recompensa_carril, N_OBS, OBS_BAJO,
+                      OBS_ALTO)
 
 
 # =====================================================================
@@ -62,13 +72,10 @@ IR_FRONTALES = [0, 1, 2, 3, 4]
 IR_SATURACION = 1000.0
 P_CHOQUE = 0.85
 
-V_MAX = 0.1   # velocidad linea recta
-W_MAX = 0.3    # Giro
-
-TILT_ANGULO = 110.0      # grados
+# V_MAX, W_MAX, el tilt y PASO_S salen ahora del perfil
 TILT_VELOCIDAD = 15.0
 ESPERA_INICIO_S = 2.0   # espera al empezar cada episodio
-AVANCE_INICIAL_S = 0.8  # en el simulador, avance recto al empezar (0 = no)
+AVANCE_INICIAL_S = 1  # en el simulador, avance recto al empezar (0 = no)
 
 
 # ---------- Resto de constantes ----------
@@ -79,7 +86,6 @@ T_LEJOS = T_CERCA * math.sqrt(SIZE_LEJOS / SIZE_CERCA)
 T_MUY_LEJOS = T_LEJOS * 0.45 / 0.90   # equivale a 0.90 m
 T_MUY_CERCA = T_CERCA * math.sqrt(SIZE_MUY_CERCA / SIZE_CERCA)
 
-PASO_S = 0.15        # espera despues de mandar la accion
 ESPERA_MAX_S = 3.0
 T_PERDIDO_S = 3.0    # segundos sin ver la pelota para darlo por perdido
 
@@ -90,7 +96,6 @@ K_SEP = 1.20
 K_CENTRO = 0.5
 K_NO_VER = 0.5
 K_GIRO = 0.1
-K_CAMBIO_GIRO = 0.3   # castigo por cambiar el giro de un paso al siguiente
 R_CHOQUE = 10.0
 R_PERDIDO = 10.0
 
@@ -156,8 +161,16 @@ def activar_solo_verde(nodo):
     except Exception as e:
         print('AVISO: no se ha podido activar solo el verde ({}).'.format(e))
 
-def mover_tilt(nodo):
-    """Pone el tilt en TILT_ANGULO con el servicio base/move_tilt."""
+def imagen_bgr(msg):
+    """sensor_msgs/Image (rgb8, bgr8, rgba8 o bgra8) -> imagen BGR."""
+    canales = len(msg.data) // (msg.height * msg.width)
+    img = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.width,
+                                                    canales)[:, :, :3]
+    return img[:, :, ::-1] if msg.encoding.startswith('rgb') else img
+
+
+def mover_tilt(nodo, angulo):
+    """Pone el tilt en 'angulo' con el servicio base/move_tilt."""
     nombre = NS_BASE + '/move_tilt'
     try:
         from rosidl_runtime_py.utilities import get_service
@@ -177,7 +190,7 @@ def mover_tilt(nodo):
             raise RuntimeError('el servicio no responde')
 
         peticion = Servicio.Request()
-        peticion.angle = TILT_ANGULO
+        peticion.angle = float(angulo)
         peticion.speed = TILT_VELOCIDAD
         futuro = cliente.call_async(peticion)
         rclpy.spin_until_future_complete(nodo, futuro, timeout_sec=3.0)
@@ -196,19 +209,31 @@ class RoboboSeguirEnv(gym.Env):
         4  proximidad de los IR frontales
         5  velocidad lineal del paso anterior
         6  velocidad angular del paso anterior
+        7-10  carril: desplazamiento, angulo, validez, tiempo sin carril
 
     Accion (2 valores de -1 a 1):
         0  velocidad lineal, de 0 a V_MAX (no hay marcha atras)
         1  velocidad angular, de -W_MAX a W_MAX
 
-    El episodio termina si choca o si pierde al guia mas de 3 s.
+    El episodio termina si choca, si pierde al guia mas de 3 s o por
+    parada operativa (carril no valido mas de tiempo_max_sin_carril_s).
     """
 
     metadata = {'render_modes': []}
 
-    def __init__(self, pasos_max=300, usar_simulador=True, verbose=False):
+    def __init__(self, perfil, pasos_max=300, usar_simulador=True,
+                 verbose=False):
         super().__init__()
 
+        pol, seg = perfil['politica'], perfil['seguridad']
+        self.v_max, self.w_max = pol['v_max_m_s'], pol['w_max_rad_s']
+        self.escala_v, self.escala_w = pol['escala_v'], pol['escala_w']
+        self.paso_s = seg['periodo_control_s']
+        self.t_max_sin_carril = seg['tiempo_max_sin_carril_s']
+        self.umbral_salida = perfil['carril']['umbral_salida']
+        self.tilt = perfil['camara']['tilt_grados']
+        self.detector = DetectorCarril(perfil['carril'], perfil['camara'])
+        self.mem_carril = MemoriaCarril(self.t_max_sin_carril)
         self.pasos_max = pasos_max
         self.verbose = verbose
 
@@ -231,6 +256,10 @@ class RoboboSeguirEnv(gym.Env):
             BlobArray, NS_PHONE + '/color_blobs', self._cb_blobs, 1)
         self.nodo.create_subscription(
             Int32MultiArray, NS_BASE + '/ir', self._cb_ir, 1)
+        self._img = None
+        self._t_img = 0.0
+        self.nodo.create_subscription(
+            Image, perfil['camara']['topic'], self._cb_img, 1)
 
         # el modulo sim solo se usa para reiniciar y guardar la pose
         self.cli_reset = None
@@ -249,10 +278,8 @@ class RoboboSeguirEnv(gym.Env):
         activar_solo_verde(self.nodo)
 
         self.observation_space = spaces.Box(
-            low=np.array([-1.0, 0.0, 0.0, 0.0, 0.0, -1.0, -1.0],
-                         dtype=np.float32),
-            high=np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-                          dtype=np.float32),
+            low=np.array(OBS_BAJO, dtype=np.float32),
+            high=np.array(OBS_ALTO, dtype=np.float32),
             dtype=np.float32)
 
         self.action_space = spaces.Box(
@@ -278,6 +305,11 @@ class RoboboSeguirEnv(gym.Env):
         self._blob = blob_verde(msg)
         self._n_blob += 1
         self._n_msgs += 1
+
+    def _cb_img(self, msg):
+        # se guarda el mensaje y la hora de llegada; se decodifica al usarlo
+        self._img = msg
+        self._t_img = time.time()
 
     def _cb_ir(self, msg):
         self._ir = list(msg.data)
@@ -338,6 +370,11 @@ class RoboboSeguirEnv(gym.Env):
             self._x_ult = x_normalizada(self._blob[0])
             self._tam_ult = tam_normalizado(self._blob[2])
             self._t_visto = ahora
+        # carril: la ultima imagen (si es mas vieja que edad_max_s la
+        # validez es 0)
+        frame = imagen_bgr(self._img) if self._img is not None else None
+        self._carril = self.detector.procesar(frame, ahora - self._t_img)
+        self._sin_carril = self.mem_carril.actualizar(ahora, self._carril)
         return visible, ahora - self._t_visto, proximidad_ir(self._ir)
 
     def _observacion(self, visible, sin_ver, prox):
@@ -349,7 +386,7 @@ class RoboboSeguirEnv(gym.Env):
             prox,
             self.ultima_accion[0],
             self.ultima_accion[1],
-        ], dtype=np.float32)
+        ] + self.mem_carril.observacion(self._sin_carril), dtype=np.float32)
 
     # ---------- Recompensa ----------
 
@@ -391,14 +428,14 @@ class RoboboSeguirEnv(gym.Env):
         else:
             input('\nColoca el seguidor detras del guia y pulsa Intro... ')
         
-        mover_tilt(self.nodo)
+        mover_tilt(self.nodo, self.tilt)
         time.sleep(ESPERA_INICIO_S)
 
         if self.cli_reset is not None:
             # avance recto inicial, solo en el simulador
             t0 = time.time()
             while time.time() - t0 < AVANCE_INICIAL_S:
-                self._publicar_velocidad(V_MAX, 0.0)
+                self._publicar_velocidad(self.v_max, 0.0)
                 time.sleep(0.1)
 
         self.pasos = 0
@@ -410,23 +447,25 @@ class RoboboSeguirEnv(gym.Env):
         self._esperar_blob_nuevo()
 
         self._t_visto = time.time()
+        self.detector.reiniciar()
+        self.mem_carril.reiniciar(self._t_visto)
         visible, sin_ver, prox = self._percibir()
         return self._observacion(visible, sin_ver, prox), {}
 
     def step(self, accion):
         accion = np.clip(np.asarray(accion, dtype=np.float32), -1.0, 1.0)
 
-        v = (float(accion[0]) + 1.0) * 0.5 * V_MAX
-        w = float(accion[1]) * W_MAX
+        # escala_v / escala_w: correccion de la calibracion de motores
+        v = (float(accion[0]) + 1.0) * 0.5 * self.v_max * self.escala_v
+        w = float(accion[1]) * self.w_max * self.escala_w
         self._publicar_velocidad(v, w)
 
-        time.sleep(PASO_S)
+        time.sleep(self.paso_s)
 
         self._vaciar_cola()
         self._esperar_blob_nuevo()
 
         self.pasos += 1
-        cambio_giro = abs(float(accion[1]) - float(self.ultima_accion[1]))
         self.ultima_accion = accion
         visible, sin_ver, prox = self._percibir()
 
@@ -437,9 +476,13 @@ class RoboboSeguirEnv(gym.Env):
         recompensa = self._recompensa(
             visible, self._x_ult, self._tam_ult, float(accion[1]),
             choque, perdido)
-        recompensa -= K_CAMBIO_GIRO * cambio_giro   # zigzag
 
-        terminated = bool(choque or perdido)
+        c = self._carril
+        salida = c['valido'] and abs(c['desp_crudo']) > self.umbral_salida
+        parada = self._sin_carril > self.t_max_sin_carril   # parada operativa
+        recompensa += recompensa_carril(c, salida, parada)
+
+        terminated = bool(choque or perdido or parada)
         truncated = bool(self.pasos >= self.pasos_max)
 
         if terminated or truncated:
@@ -455,15 +498,26 @@ class RoboboSeguirEnv(gym.Env):
             'choque': choque,
             'perdido': perdido,
             'pose_sim': self._pose,
+            'carril_valido': c['valido'],
+            'carril_validez': c['validez'],
+            'carril_desp': c['desp'],
+            'carril_ang': c['ang'],
+            'salida_carril': salida,
+            'parada_operativa': parada,
+            'v_cmd': v,
+            'w_cmd': w,
         }
 
         if self.verbose:
             print('paso {:3d}  {}  x={:+.2f}  tam={:.2f}  ir={:.2f}  '
+                  'carril val={:.2f} d={:+.2f}  '
                   'v={:.2f}  w={:+.2f}  r={:+.2f}{}'
                   .format(self.pasos, 'VE' if visible else '--',
-                          self._x_ult, self._tam_ult, prox, v, w, recompensa,
+                          self._x_ult, self._tam_ult, prox, c['validez'],
+                          c['desp'], v, w, recompensa,
                           '  CHOQUE' if choque else
-                          ('  PERDIDO' if perdido else '')))
+                          ('  PERDIDO' if perdido else
+                           ('  PARADA OPERATIVA' if parada else ''))))
 
         return (self._observacion(visible, sin_ver, prox), recompensa,
                 terminated, truncated, info)
@@ -479,13 +533,26 @@ class RoboboSeguirEnv(gym.Env):
             pass
 
 
-def calibrar():
-    """Imprime el blob verde y los IR para calibrar. Se para con Ctrl-C."""
+def calibrar(perfil, carpeta=None):
+    """Imprime el blob verde, los IR y el carril para calibrar. Con
+    'carpeta' guarda cada segundo la imagen de la camara con la deteccion
+    (para ajustar la seccion carril del perfil). Se para con Ctrl-C."""
+    import os
     if not rclpy.ok():
         rclpy.init()
     nodo = Node('p1_seguir_medida')
 
-    estado = {'msg': None, 'n': 0, 'ir': None}
+    estado = {'msg': None, 'n': 0, 'ir': None, 'img': None, 't_img': 0.0,
+              'n_img': 0}
+    det = DetectorCarril(perfil['carril'], perfil['camara'])
+
+    def cb_img(m):
+        estado.update(img=m, t_img=time.time(), n_img=estado['n_img'] + 1)
+
+    nodo.create_subscription(Image, perfil['camara']['topic'], cb_img, 1)
+    if carpeta:
+        os.makedirs(carpeta, exist_ok=True)
+    t_guardado = t0 = time.time()
 
     def cb_blobs(m):
         estado['msg'] = m
@@ -498,10 +565,10 @@ def calibrar():
         lambda m: estado.__setitem__('ir', list(m.data)), 1)
 
     activar_solo_verde(nodo)
-    mover_tilt(nodo)
+    mover_tilt(nodo, perfil['camara']['tilt_grados'])
     time.sleep(2.0)
     
-    print('{:>8s} {:>8s} {:>9s} {:>8s} {:>8s} {:>8s}'
+    print('{:>8s} {:>8s} {:>9s} {:>8s} {:>8s} {:>8s}   carril'
           .format('x', 'y', 'size', 'x_norm', 'tam', 'ir_max'))
 
     vistos = 0
@@ -527,14 +594,24 @@ def calibrar():
 
             ir = estado['ir']
             ir_max = max(ir[i] for i in IR_FRONTALES) if ir else 0
+            frame = imagen_bgr(estado['img']) if estado['img'] else None
+            res = det.procesar(frame, time.time() - estado['t_img'])
+            carril = 'val {:.2f} d {:+.2f} ang {:+.2f}  ({:.1f} img/s)'.format(
+                res['validez'], res['desp'], res['ang'],
+                estado['n_img'] / (time.time() - t0))
             verde = blob_verde(msg)
             if verde is None:
-                print('{:>44s} {:8d}'.format('(no se ve la pelota)', ir_max))
+                print('{:>44s} {:8d}   {}'.format('(no se ve la pelota)',
+                                                  ir_max, carril))
             else:
                 x, y, size = verde
-                print('{:8.1f} {:8.1f} {:9.1f} {:+8.2f} {:8.2f} {:8d}'
+                print('{:8.1f} {:8.1f} {:9.1f} {:+8.2f} {:8.2f} {:8d}   {}'
                       .format(x, y, size, x_normalizada(x),
-                              tam_normalizado(size), ir_max))
+                              tam_normalizado(size), ir_max, carril))
+            if carpeta and frame is not None and time.time() - t_guardado > 1:
+                t_guardado = time.time()
+                cv2.imwrite(os.path.join(carpeta, 'carril_{}.png'.format(
+                    int(t_guardado))), dibujar(det, frame, res))
     except KeyboardInterrupt:
         pass
     finally:

@@ -1,0 +1,47 @@
+{
+  "_unidades": "Unidad en el sufijo de cada clave: _s segundos, _hz hercios, _px pixeles de la imagen redimensionada a resolucion_px, _grados, _rad radianes, _m_s m/s, _rad_s rad/s, _frac fraccion del alto de la imagen [0-1]. Sin sufijo: adimensional.",
+  "usar_simulador": true,
+  "camara": {
+    "topic": "/robobo/robot_0/smartphone/camera/image_raw",
+    "tilt_grados": 110,
+    "resolucion_px": [
+      320,
+      240
+    ],
+    "frecuencia_hz": 45,
+    "edad_max_s": 0.2
+  },
+  "carril": {
+    "roi_y_frac": [
+      0.55,
+      1.0
+    ],
+    "umbral_gris": 200,
+    "bandas": 3,
+    "ancho_carril_px": [
+      290,
+      225,
+      160
+    ],
+    "ancho_linea_px": [
+      2,
+      40
+    ],
+    "blanco_max_frac": 0.35,
+    "validez_min": 0.5,
+    "angulo_max_rad": 0.8,
+    "umbral_salida": 1.0
+  },
+  "politica": {
+    "v_max_m_s": 0.1,
+    "w_max_rad_s": 0.3,
+    "escala_v": 1.0,
+    "escala_w": 1.0,
+    "modelo": "modelos_P3/mejor_genoma_p3.pkl",
+    "config_neat": "config_p3.txt"
+  },
+  "seguridad": {
+    "periodo_control_s": 0.15,
+    "tiempo_max_sin_carril_s": 2.0
+  }
+}

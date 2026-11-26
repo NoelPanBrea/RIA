@@ -18,6 +18,13 @@ Ajuste fino de un genoma ya entrenado (por ejemplo en pygame):
 el simulador de pygame (sim_seguir_neat.py) como el de --entrenar.
 IMPORTANTE: el config.txt debe ser el mismo con el que se entreno
 (7 entradas, 2 salidas, misma activacion).
+
+P3: el entorno se elige con --perfil (perfiles/perfil_sim.json o
+perfil_real.json); de el salen tambien el modelo y el config de NEAT
+(config_p3.txt, 11 entradas). Un genoma de la P2 sirve como --desde.
+    python3 p2_seguir_entrenar.py --calibrar --capturas capturas_carril
+    python3 p2_seguir_entrenar.py --evaluar --perfil perfiles/perfil_real.json \
+        --configuracion C4
 """
 
 import argparse
@@ -33,10 +40,10 @@ import numpy as np
 
 from p2_seguir_env import RoboboSeguirEnv, calibrar
 from p2_modelwrapper import RegistroPasos
+from p3_comun import cargar_perfil, N_OBS
 
-RUTA_MODELO = 'mejor_genoma2.pkl'
-RUTA_LOGS = 'p2_seguir_logs_test'
-RUTA_CONFIG = 'config.txt'
+RUTA_PERFIL = 'perfiles/perfil_sim.json'
+RUTA_LOGS = 'logs_P3'
 
 
 # =====================================================================
@@ -115,9 +122,9 @@ def crear_politica(genoma, config):
     """Devuelve una funcion obs -> accion a partir de un genoma."""
     n_in = config.genome_config.num_inputs
     n_out = config.genome_config.num_outputs
-    if n_in != 7 or n_out != 2:
-        raise SystemExit('El config.txt tiene {} entradas y {} salidas; el '
-                         'entorno necesita 7 y 2.'.format(n_in, n_out))
+    if n_in != N_OBS or n_out != 2:
+        raise SystemExit('El config tiene {} entradas y {} salidas; el '
+                         'entorno necesita {} y 2.'.format(n_in, n_out, N_OBS))
     net = neat.nn.FeedForwardNetwork.create(genoma, config)
 
     def politica(obs):
@@ -171,7 +178,8 @@ def modo_entrenar(args):
 
     os.makedirs(RUTA_LOGS, exist_ok=True)
     env = crear_env(args)
-    env = RegistroPasos(env, os.path.join(RUTA_LOGS, 'pasos.csv'))
+    env = RegistroPasos(env, os.path.join(RUTA_LOGS, 'pasos.csv'),
+                        args.configuracion)
     estado = {'mejor_fit': -1e18}
 
     def evaluar_genomas(genomes, cfg):
@@ -219,7 +227,10 @@ def modo_evaluar(args):
     genoma = cargar_genoma(args.modelo)
     politica = crear_politica(genoma, config)
 
-    env = crear_env(args)
+    os.makedirs(RUTA_LOGS, exist_ok=True)
+    env = RegistroPasos(crear_env(args),
+                        os.path.join(RUTA_LOGS, 'evaluacion.csv'),
+                        args.configuracion)
     try:
         resumen(env, politica=politica, episodios=args.episodios,
                 titulo='GENOMA NEAT ({})'.format(os.path.basename(args.modelo)))
@@ -242,6 +253,9 @@ def resumen(env, politica, episodios, titulo):
     sep = []
     choques = 0
     perdidos = 0
+    paradas = 0
+    frac_carril = []
+    frac_fuera = []
     t_total = 0.0
 
     print('\n' + titulo)
@@ -256,6 +270,8 @@ def resumen(env, politica, episodios, titulo):
         n_banda = 0
         n_grad = 0
         grad_cnt = 0
+        n_carril = 0
+        n_fuera = 0
         info = {}
         terminado = False
         truncado = False
@@ -275,6 +291,8 @@ def resumen(env, politica, episodios, titulo):
             n_visible += int(info['visible'])
             n_banda += int(info['en_banda'])
             sep_cnt += info['tam'] 
+            n_carril += int(info['carril_valido'])
+            n_fuera += int(info['salida_carril'])
 
         t_total += time.time() - t0
         recompensas.append(total)
@@ -284,6 +302,8 @@ def resumen(env, politica, episodios, titulo):
         frac_grad.append(100 * n_grad / pasos)
         grad.append(grad_cnt / pasos)
         sep.append(sep_cnt / pasos)
+        frac_carril.append(100.0 * n_carril / pasos)
+        frac_fuera.append(100.0 * n_fuera / pasos)
 
 
         if info.get('choque'):
@@ -292,16 +312,21 @@ def resumen(env, politica, episodios, titulo):
         elif info.get('perdido'):
             perdidos += 1
             desenlace = 'guia perdido'
+        elif info.get('parada_operativa'):
+            paradas += 1
+            desenlace = 'parada operativa'
         else:
             desenlace = 'tiempo agotado'
 
         print('episodio {:2d}   pasos {:3d}   recompensa {:8.2f}   '
               've la pelota {:5.1f} %   en banda {:5.1f} % separación media {:8.2f} '
-              'en ángulo {:5.1f} % ángulo medio {:8.2f}    {}'
+              'en ángulo {:5.1f} % ángulo medio {:8.2f} carril valido {:5.1f} % '
+              'fuera de carril {:5.1f} %    {}'
               .format(ep + 1, pasos, total, frac_visible[-1],
-                      frac_banda[-1], sep[-1], frac_grad[-1], grad[-1], desenlace))
+                      frac_banda[-1], sep[-1], frac_grad[-1], grad[-1],
+                      frac_carril[-1], frac_fuera[-1], desenlace))
 
-    completos = episodios - choques - perdidos
+    completos = episodios - choques - perdidos - paradas
     print('\nrecompensa media   {:.2f}  (desviacion {:.2f})'
           .format(float(np.mean(recompensas)), float(np.std(recompensas))))
     print('longitud media     {:.1f} pasos'.format(float(np.mean(longitudes))))
@@ -316,9 +341,14 @@ def resumen(env, politica, episodios, titulo):
           .format(float(np.mean(frac_grad))))
     print('ángulo medio           {:.1f}'
           .format(float(np.mean(grad))))
+    print('carril valido      {:.1f} % de los pasos'
+          .format(float(np.mean(frac_carril))))
+    print('fuera de carril    {:.1f} % de los pasos'
+          .format(float(np.mean(frac_fuera))))
     print('sin fallo          {}/{}'.format(completos, episodios))
     print('choques            {}/{}'.format(choques, episodios))
     print('guia perdido       {}/{}'.format(perdidos, episodios))
+    print('paradas operativas {}/{}'.format(paradas, episodios))
 
 
 # =====================================================================
@@ -327,8 +357,9 @@ def resumen(env, politica, episodios, titulo):
 
 def crear_env(args):
     return RoboboSeguirEnv(
+        args.perfil,
         pasos_max=args.pasos_max,
-        usar_simulador=not args.sin_simulador,
+        usar_simulador=args.perfil['usar_simulador'] and not args.sin_simulador,
         verbose=args.detalle)
 
 
@@ -368,15 +399,24 @@ def main():
                    help='no usar el modulo sim; el robot se repone a mano')
     p.add_argument('--detalle', action='store_true',
                    help='imprime una linea por paso')
-    p.add_argument('--modelo', default=RUTA_MODELO,
-                   help='genoma .pkl (donde guardar / de donde cargar)')
-    p.add_argument('--config', default=RUTA_CONFIG,
-                   help='config.txt de NEAT')
+    p.add_argument('--modelo', default=None,
+                   help='genoma .pkl (por defecto politica.modelo del perfil)')
+    p.add_argument('--config', default=None,
+                   help='config de NEAT (por defecto politica.config_neat)')
+    p.add_argument('--perfil', default=RUTA_PERFIL,
+                   help='perfil JSON del entorno (simulacion o real)')
+    p.add_argument('--configuracion', default='C4',
+                   help='configuracion del guia (C1-C4), va a los registros')
+    p.add_argument('--capturas', default=None,
+                   help='con --calibrar: carpeta donde guardar la deteccion')
 
     args = p.parse_args()
+    args.perfil = cargar_perfil(args.perfil)
+    args.modelo = args.modelo or args.perfil['politica']['modelo']
+    args.config = args.config or args.perfil['politica']['config_neat']
 
     if args.calibrar:
-        calibrar()
+        calibrar(args.perfil, args.capturas)
     elif args.comprobar:
         modo_comprobar(args)
     elif args.aleatorio:
