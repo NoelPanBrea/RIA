@@ -1,26 +1,13 @@
 #!/usr/bin/env python3
 """
-Simulador en pygame del robot seguidor (pelota verde del guia) + entrenamiento NEAT.
+Simulador en pygame del robot seguidor (pelota verde del guía) + entrenamiento NEAT.
 
-    python3 sim_seguir_neat.py --pista                       # comprobar el camino del guia
-    python3 sim_seguir_neat.py --entrenar --generaciones 50  # entrenar sin ventana (rapido)
-    python3 sim_seguir_neat.py --entrenar --mostrar-cada 5   # ensenar al mejor cada 5 gen.
-    python3 sim_seguir_neat.py --ver                         # ver al mejor genoma guardado
-
-El simulador imita el entorno real (p2_seguir_env.py):
-    observacion (7): x blob, tam blob, visible, t sin ver, proximidad IR,
-                     v anterior, w anterior
-    accion (2, en [-1, 1]): v = (a0+1)/2*V_MAX ; w = a1*W_MAX
-
-P3: la pista se dibuja como el anillo exterior de la Robobo SmartCity
-(lona negra, doble sentido, bordes continuos y central discontinua; el
-guia va por el carril derecho) y se anaden 4 entradas de carril
-(p3_comun.py). Para entrenar rapido el carril se calcula por geometria
-con la misma camara que la vision; con --vision se usa el detector real
-sobre la imagen de la camara virtual.
-    python3 ReSim.py --manual           # conducir con las flechas viendo la camara
-    python3 ReSim.py --ver --camara     # ver al mejor con la vista de la camara
-    python3 ReSim.py --ver --vision     # ... usando el detector real
+Modos de ejecución:
+    python3 sim_seguir_neat.py --pista                       # Comprobar el camino del guía
+    python3 sim_seguir_neat.py --entrenar --generaciones 50  # Entrenar sin ventana (rápido)
+    python3 sim_seguir_neat.py --entrenar --mostrar-cada 5   # Enseñar al mejor cada 5 gen.
+    python3 sim_seguir_neat.py --ver                         # Ver al mejor genoma guardado
+    python3 sim_seguir_neat.py --manual                      # Conducir con las flechas
 """
 
 import argparse
@@ -29,7 +16,6 @@ import os
 import pickle
 import random
 from bisect import bisect_right
-from p2_resimreporter import RegistroGeneracion, CONTADOR
 
 import cv2
 import neat
@@ -39,60 +25,56 @@ import pygame
 from camara_virtual import CamaraVirtual
 from percepcion_carril import DetectorCarril, dibujar
 from p3_comun import MemoriaCarril, recompensa_carril, cargar_perfil
+from p3_resimreporter import RegistroGeneracion, CONTADOR
 
+# =====================================================================
+# Constantes y Rutas
+# =====================================================================
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RUTA_LOGS = "ReSimLogsP2"
-# =========================
-# Parametros del simulador 
-# =========================
+
 WIDTH, HEIGHT = 449, 503
-PX_POR_M = 167.0         # escala: 20 px (robot) = 0.12 m
+PX_POR_M = 167.0         # Escala: 20 px (robot) = 0.12 m
 RADIO_ROBOT = 10.0       # px
-OFFSET_BOLA = 12.0       # px, la bola esta detras del guia, sobre su borde
+OFFSET_BOLA = 12.0       # px, la bola está detrás del guía, sobre su borde
 RADIO_BOLA = 5.0
 
-DT = 0.2                 # segundos simulados por paso (PASO_S + latencia real)
-SUBPASOS = 4             # subdivision del paso para detectar choques
+DT = 0.2                 # Segundos simulados por paso (PASO_S + latencia real)
+SUBPASOS = 4             # Subdivisión del paso para detectar choques
 
-# Camara
-FOV_MEDIO = math.radians(30)   # semi-angulo de vision horizontal
-DIST_MAX_VISION = 1.0          # m, mas lejos no se ve la bola
+# Parámetros de Cámara y Visión
+FOV_MEDIO = math.radians(30)   # Semi-ángulo de visión horizontal
+DIST_MAX_VISION = 1.0          # m, más lejos no se ve la bola
+ALTURA_CAMARA_M = 0.13
+INCLINACION_CAMARA = math.radians(11)
 
-# IR frontales (FrontLL, FrontL, FrontC, FrontR, FrontRR)
+# Sensores IR frontales (FrontLL, FrontL, FrontC, FrontR, FrontRR)
 IR_ANGULOS = [math.radians(a) for a in (-60, -30, 0, 30, 60)]
 IR_ALCANCE_PX = 25.0
 
-# Ruido de percepcion
+# Ruido de percepción
 RUIDO_X = 0.1
 RUIDO_TAM = 0.03
 
-# Guia
+# Parámetros del Guía
 V_GUIA_MIN = 0.06   # m/s
 V_GUIA_MAX = 0.16   # m/s
 ACEL_GUIA = 0.20    # m/s^2
 PROB_PARADA = 0
 
-# Camino del guia: rectangulo redondeado por el centro de la carretera
-# (izquierda, derecha, arriba, abajo, radio de esquina) en pixeles.
-# Se comprueba con:  --pista
-LIMITES = (48, 401, 46, 457)    # P3: deja lona negra fuera del borde exterior
-RADIO_ESQUINA = 120             # P3: curvas abiertas como en la SmartCity
-
-# ---- P3: aspecto de la pista (medidas ESTIMADAS de las fotos de la wiki
-# de mintforpeople; medirlas en la maqueta real) ----
-ANCHO_CARRIL_M = 0.25     # entre los centros de las lineas de un carril
+# Geometría de la pista (P3)
+LIMITES = (20, 430, 23, 485)    
+RADIO_ESQUINA = 60             
+ANCHO_CARRIL_M = 0.25     
 ANCHO_LINEA_M = 0.025
-TRAZO_M = 0.08            # trazos y huecos de la linea central
-COLOR_LONA = (32, 32, 32)          # BGR
+TRAZO_M = 0.08            
+
+COLOR_LONA = (32, 32, 32)          
 COLOR_LINEA = (235, 235, 235)
-COLOR_FUERA = (190, 195, 200)      # suelo del aula fuera de la maqueta
-ESCALA_TEX = 3            # resolucion de la textura de la camara (x pantalla)
+COLOR_FUERA = (190, 195, 200)      
+ESCALA_TEX = 3            
 
-# ---- P3: camara del seguidor ----
-ALTURA_CAMARA_M = 0.13
-INCLINACION_CAMARA = math.radians(11)
-
-# ---- constantes de p2_seguir_env.py ----
+# Límites de movimiento del seguidor
 V_MAX = 0.2
 W_MAX = 0.5
 P_CHOQUE = 0.85
@@ -182,6 +164,9 @@ survival_threshold = 0.2
 """
 
 
+# =====================================================================
+# Funciones Auxiliares
+# =====================================================================
 def angulo_envuelto(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
@@ -191,20 +176,56 @@ def clip(v, lo, hi):
 
 
 # =====================================================================
-# Pista y camino del guia
+# Clases Principales: Pista, Guía, Entorno y Visor
 # =====================================================================
-
 class Pista:
-    def __init__(self):
-        self._construir_camino()
-        img, self.carretera = self._pintar(1)
+    """Gestiona la geometría de la pista, el camino del guía y el renderizado."""
+
+    def __init__(self, imagen=None, mascara=None, puntos=None):
+        if puntos is not None:
+            self._usar_puntos(puntos)
+        else:
+            self._construir_camino()
+
+        if imagen is None:
+            img, self.carretera = self._pintar(1)
+            self.textura, _ = self._pintar(ESCALA_TEX)
+        else:
+            img, self.textura = self._cargar_imagen(imagen)
+            if mascara is not None:
+                self.carretera = self._cargar_mascara(mascara)
+            else:
+                _, self.carretera = self._pintar(1)
+
         self.imagen = pygame.image.frombuffer(
             cv2.cvtColor(img, cv2.COLOR_BGR2RGB).tobytes(), (WIDTH, HEIGHT),
             'RGB').copy()
-        self.textura, _ = self._pintar(ESCALA_TEX)   # para la camara
+
+    def _cargar_imagen(self, ruta):
+        img = cv2.imread(ruta, cv2.IMREAD_COLOR)
+        if img is None:
+            raise FileNotFoundError(f"No se pudo leer la imagen: {ruta}")
+        base = cv2.resize(img, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
+        tex = cv2.resize(img, (WIDTH * ESCALA_TEX, HEIGHT * ESCALA_TEX),
+                         interpolation=cv2.INTER_CUBIC)
+        return base, tex
+
+    def _cargar_mascara(self, ruta):
+        m = cv2.imread(ruta, cv2.IMREAD_GRAYSCALE)
+        if m is None:
+            raise FileNotFoundError(f"No se pudo leer la máscara: {ruta}")
+        m = cv2.resize(m, (WIDTH, HEIGHT), interpolation=cv2.INTER_NEAREST)
+        return (m > 127).astype(np.uint8)
+
+    def _usar_puntos(self, pts):
+        self.puntos = list(pts)
+        self.acum = [0.0]
+        for i in range(1, len(self.puntos) + 1):
+            p0, p1 = self.puntos[i - 1], self.puntos[i % len(self.puntos)]
+            self.acum.append(self.acum[-1] + math.hypot(p1[0] - p0[0], p1[1] - p0[1]))
+        self.longitud = self.acum[-1]
 
     def _desplazado(self, d):
-        """Camino desplazado d px a la derecha del sentido de marcha."""
         return [(x - math.sin(self.rumbo_i(i)) * d,
                  y + math.cos(self.rumbo_i(i)) * d)
                 for i, (x, y) in enumerate(self.puntos)]
@@ -214,10 +235,6 @@ class Pista:
         return math.atan2(b[1] - a[1], b[0] - a[0])
 
     def _pintar(self, k):
-        """Lona negra y carretera de doble sentido. El camino del guia es el
-        centro del carril derecho: borde exterior a W/2 por la derecha,
-        linea central discontinua a W/2 por la izquierda y borde interior
-        a 3W/2 por la izquierda. Devuelve (imagen BGR, mascara calzada)."""
         img = np.full((HEIGHT * k, WIDTH * k, 3), COLOR_LONA, np.uint8)
         w = ANCHO_CARRIL_M * PX_POR_M
         g = max(1, round(ANCHO_LINEA_M * PX_POR_M * k))
@@ -227,11 +244,12 @@ class Pista:
 
         for borde in (self._desplazado(w / 2), self._desplazado(-1.5 * w)):
             cv2.polylines(img, [px(borde)], True, COLOR_LINEA, g, cv2.LINE_AA)
+        
         central = self._desplazado(-w / 2)
-        trazo = int(TRAZO_M * PX_POR_M)        # los puntos estan a ~1 px
+        trazo = int(TRAZO_M * PX_POR_M)
         for i in range(0, len(central) - trazo, 2 * trazo):
-            cv2.polylines(img, [px(central[i:i + trazo])], False, COLOR_LINEA,
-                          g, cv2.LINE_AA)
+            cv2.polylines(img, [px(central[i:i + trazo])], False, COLOR_LINEA, g, cv2.LINE_AA)
+            
         calzada = np.zeros(img.shape[:2], np.uint8)
         cv2.polylines(calzada, [px(central)], True, 1, round(2 * w * k))
         return img, calzada
@@ -252,8 +270,7 @@ class Pista:
             n = max(1, int(math.hypot(p1[0] - p0[0], p1[1] - p0[1])))
             for i in range(n):
                 t = i / n
-                pts.append((p0[0] + (p1[0] - p0[0]) * t,
-                            p0[1] + (p1[1] - p0[1]) * t))
+                pts.append((p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t))
 
         def arco(c, a0, a1):
             n = max(2, int(r * abs(a1 - a0)))
@@ -261,7 +278,6 @@ class Pista:
                 a = a0 + (a1 - a0) * i / n
                 pts.append((c[0] + r * math.cos(a), c[1] + r * math.sin(a)))
 
-        # sentido antihorario en pantalla: abajo hacia la derecha
         linea((cx, aba), (der - r, aba))
         arco((der - r, aba - r), math.pi / 2, 0)
         linea((der, aba - r), (der, arr + r))
@@ -276,8 +292,7 @@ class Pista:
         self.acum = [0.0]
         for i in range(1, len(pts) + 1):
             p0, p1 = pts[i - 1], pts[i % len(pts)]
-            self.acum.append(self.acum[-1] + math.hypot(p1[0] - p0[0],
-                                                        p1[1] - p0[1]))
+            self.acum.append(self.acum[-1] + math.hypot(p1[0] - p0[0], p1[1] - p0[1]))
         self.longitud = self.acum[-1]
 
     def punto(self, s):
@@ -301,7 +316,7 @@ class Pista:
 
 
 class Guia:
-    """Robot guia: recorre el camino con velocidad variable."""
+    """Robot guía que recorre la pista con velocidad variable."""
 
     def __init__(self, pista, rng, s0):
         self.pista = pista
@@ -339,32 +354,29 @@ class Guia:
         return (x - math.cos(h) * OFFSET_BOLA, y - math.sin(h) * OFFSET_BOLA)
 
 
-# =====================================================================
-# Entorno simulado
-# =====================================================================
-
 class SimSeguir:
+    """Entorno de simulación para el robot seguidor."""
+
     def __init__(self, pista, perfil, pasos_max=400, ruido=True, vision=False):
         self.pista = pista
         self.pasos_max = pasos_max
         self.ruido = ruido
         self.rng = random.Random()
-        # P3: carril
         self.vision = vision
+        
         c = perfil['carril']
         self.umbral_salida = c['umbral_salida']
         self.ang_max = c['angulo_max_rad']
         self.validez_min = c['validez_min']
         self.t_max_sin_carril = perfil['seguridad']['tiempo_max_sin_carril_s']
+        
         self.mem_carril = MemoriaCarril(self.t_max_sin_carril)
         w, h = perfil['camara']['resolucion_px']
         self.camara = CamaraVirtual(pista.textura, PX_POR_M * ESCALA_TEX, w, h,
                                     2 * FOV_MEDIO, INCLINACION_CAMARA,
                                     ALTURA_CAMARA_M, COLOR_FUERA)
         self.detector = DetectorCarril(c, perfil['camara'])
-        # distancias del suelo en el centro de cada banda de la ROI y ancho
-        # del carril en px ahi (en ReSim la camara es conocida; en
-        # RoboboSim/real el ancho se mide y va en el perfil)
+        
         y0, y1 = c['roi_y_frac']
         fr = [y1 - (y1 - y0) * (i + 0.5) / c['bandas'] for i in range(c['bandas'])]
         self.dist_bandas = [self.camara.z_de_fila(f) for f in fr]
@@ -373,7 +385,6 @@ class SimSeguir:
             self.camara.proyectar(z, -ANCHO_CARRIL_M / 2)[0]
             for z in self.dist_bandas]
 
-    # ---------- reset ----------
     def reset(self, seed=None):
         self.rng = random.Random(seed)
         s0 = self.rng.uniform(0, self.pista.longitud)
@@ -390,22 +401,21 @@ class SimSeguir:
         self._x_ult = 0.0
         self._tam_ult = 0.0
         self.info = {}
-        self._i = [None, None]          # indices del camino en cada banda
+        self._i = [None, None]
         self.mem_carril.reiniciar(0.0)
         self.detector.reiniciar()
+        
         visible, sin_ver, prox = self._percibir()
         return self._observacion(visible, sin_ver, prox)
 
-    # ---------- percepcion ----------
     def _camara(self):
-        """Devuelve (visible, x_norm, tam) con la geometria real."""
         bx, by = self.guia.bola
         dx, dy = bx - self.x, by - self.y
         d = max(math.hypot(dx, dy) / PX_POR_M, 0.01)
         ang = angulo_envuelto(math.atan2(dy, dx) - self.theta)
         visible = abs(ang) < FOV_MEDIO and d < DIST_MAX_VISION
-        x_norm = ang / FOV_MEDIO              # + a la derecha (y hacia abajo)
-        tam = T_CERCA * 0.20 / d              # tam ~ 1/distancia
+        x_norm = ang / FOV_MEDIO
+        tam = T_CERCA * 0.20 / d
         if self.ruido:
             x_norm += self.rng.gauss(0, RUIDO_X)
             tam *= 1.0 + self.rng.gauss(0, RUIDO_TAM)
@@ -431,10 +441,7 @@ class SimSeguir:
             mejor = max(mejor, clip(1.0 - hueco / IR_ALCANCE_PX, 0.0, 1.0))
         return mejor
 
-    # ---------- carril (P3) ----------
     def _fila(self, z, i0):
-        """Punto del camino (centro del carril) en la fila del suelo a z m
-        delante del robot -> (indice, x a la derecha en m) o (i0, None)."""
         ux, uy = math.cos(self.theta), math.sin(self.theta)
         n = len(self.pista.puntos)
         rango = range(n) if i0 is None else (k % n for k in range(i0 - 40, i0 + 41))
@@ -448,14 +455,10 @@ class SimSeguir:
         return mejor, x
 
     def _carril(self):
-        """Lo mismo que entrega percepcion_carril.py, por geometria:
-        centro del carril en la banda de abajo y la de arriba, proyectados
-        con la camara virtual."""
         zc, zl = self.dist_bandas[0], self.dist_bandas[-1]
         self._i[0], xc = self._fila(zc, self._i[0])
         self._i[1], xl = self._fila(zl, self._i[1])
-        res = {'valido': False, 'validez': 0.0, 'desp': 0.0,
-               'desp_crudo': 0.0, 'ang': 0.0}
+        res = {'valido': False, 'validez': 0.0, 'desp': 0.0, 'desp_crudo': 0.0, 'ang': 0.0}
         if xc is None:
             return res
         d = xc / (ANCHO_CARRIL_M / 2)
@@ -470,14 +473,13 @@ class SimSeguir:
         if self.ruido:
             d += self.rng.gauss(0, 0.05)
             ang += self.rng.gauss(0, 0.05)
-            if self.rng.random() < 0.03:         # fallo de deteccion
+            if self.rng.random() < 0.03:
                 validez = 0.0
         res.update(valido=validez >= self.validez_min, validez=validez,
                    desp=clip(d, -1, 1), desp_crudo=d, ang=clip(ang, -1, 1))
         return res
 
     def imagen_camara(self):
-        """Lo que ve la camara del seguidor (con el guia pintado)."""
         tex = self.pista.textura.copy()
         gx, gy = self.guia.pos
         cv2.circle(tex, (int(gx * ESCALA_TEX), int(gy * ESCALA_TEX)),
@@ -503,7 +505,6 @@ class SimSeguir:
                 self.ultima_accion[0], self.ultima_accion[1]] \
             + self.mem_carril.observacion(self._sin_carril)
 
-    # ---------- recompensa (identica a la del entorno real) ----------
     def _recompensa(self, visible, x, tam, giro, choque, perdido):
         if visible:
             if tam < T_LEJOS:
@@ -523,7 +524,6 @@ class SimSeguir:
             r -= R_PERDIDO
         return float(r)
 
-    # ---------- paso ----------
     def step(self, accion):
         a0 = clip(float(accion[0]), -1.0, 1.0)
         a1 = clip(float(accion[1]), -1.0, 1.0)
@@ -533,7 +533,7 @@ class SimSeguir:
         h = DT / SUBPASOS
         colision = False
         for _ in range(SUBPASOS):
-            self.theta -= w * h   # w>0 = giro a la izquierda (antihorario)
+            self.theta -= w * h
             self.x += math.cos(self.theta) * v * PX_POR_M * h
             self.y += math.sin(self.theta) * v * PX_POR_M * h
             self.guia.avanzar(h)
@@ -552,12 +552,12 @@ class SimSeguir:
         perdido = sin_ver > T_PERDIDO_S
         en_banda = visible and T_LEJOS <= self._tam_ult <= T_CERCA
 
-        r = self._recompensa(visible, self._x_ult, self._tam_ult, a1,
-                             choque, perdido)
+        r = self._recompensa(visible, self._x_ult, self._tam_ult, a1, choque, perdido)
         c = self.carril
         salida = c['valido'] and abs(c['desp_crudo']) > self.umbral_salida
         parada = self._sin_carril > self.t_max_sin_carril
         r += recompensa_carril(c, salida, parada)
+        
         terminated = bool(choque or perdido or parada)
         truncated = bool(self.pasos >= self.pasos_max)
         self.info = {'visible': visible, 'en_banda': en_banda,
@@ -566,26 +566,23 @@ class SimSeguir:
                      'perdido': perdido, 'v': v, 'w': w,
                      'carril': c, 'salida_carril': salida,
                      'parada_operativa': parada}
-        return (self._observacion(visible, sin_ver, prox), r,
-                terminated, truncated, self.info)
+        return (self._observacion(visible, sin_ver, prox), r, terminated, truncated, self.info)
 
-
-# =====================================================================
-# Visualizacion
-# =====================================================================
 
 class Visor:
+    """Visualizador gráfico usando Pygame."""
+
     def __init__(self, pista, ruta_robot, fps=60, camara=False):
         pygame.init()
-        self.camara = camara      # P3: panel con la camara a la derecha
-        self.pantalla = pygame.display.set_mode(
-            (WIDTH + (320 if camara else 0), HEIGHT))
+        self.camara = camara
+        self.pantalla = pygame.display.set_mode((WIDTH + (320 if camara else 0), HEIGHT))
         pygame.display.set_caption('Simulador seguidor - NEAT')
         self.fondo = pista.imagen.convert()
         self.pista = pista
         self.fuente = pygame.font.SysFont('Arial', 14)
         self.reloj = pygame.time.Clock()
         self.fps = fps
+        self.eventos = []
         try:
             base = pygame.image.load(ruta_robot).convert_alpha()
             base = pygame.transform.scale(base, (20, 20))
@@ -598,62 +595,63 @@ class Visor:
             rot = pygame.transform.rotate(self.sprite, -math.degrees(theta) + 180)
             self.pantalla.blit(rot, rot.get_rect(center=(x, y)))
         else:
-            pygame.draw.circle(self.pantalla, (120, 120, 120), (x, y),
-                               RADIO_ROBOT)
-            pygame.draw.line(self.pantalla, (0, 0, 0), (x, y),
-                             (x + RADIO_ROBOT * math.cos(theta),
-                              y + RADIO_ROBOT * math.sin(theta)), 2)
-        pygame.draw.circle(self.pantalla, color, (int(x), int(y)),
-                           int(RADIO_ROBOT) + 2, 2)
+            pygame.draw.circle(self.pantalla, (120, 120, 120), (int(x), int(y)), int(RADIO_ROBOT))
+            pygame.draw.line(self.pantalla, (0, 0, 0), (int(x), int(y)),
+                             (int(x + RADIO_ROBOT * math.cos(theta)),
+                              int(y + RADIO_ROBOT * math.sin(theta))), 2)
+        pygame.draw.circle(self.pantalla, color, (int(x), int(y)), int(RADIO_ROBOT) + 2, 2)
 
     def dibujar(self, sim, texto=''):
-        """Devuelve False si se ha cerrado la ventana."""
         self.eventos = pygame.event.get()
         for ev in self.eventos:
             if ev.type == pygame.QUIT:
                 return False
         self.pantalla.blit(self.fondo, (0, 0))
 
-        # cono de vision del seguidor
         for s in (-1, 1):
             a = sim.theta + s * FOV_MEDIO
             pygame.draw.line(self.pantalla, (100, 50, 255), (sim.x, sim.y),
-                             (sim.x + 90 * math.cos(a),
-                              sim.y + 90 * math.sin(a)), 1)
+                             (sim.x + 90 * math.cos(a), sim.y + 90 * math.sin(a)), 1)
 
-        # guia + bola verde
         gx, gy = sim.guia.pos
         self._robot(gx, gy, sim.guia.rumbo, (255, 140, 0))
         bx, by = sim.guia.bola
-        pygame.draw.circle(self.pantalla, (0, 160, 0), (int(bx), int(by)),
-                           int(RADIO_BOLA))
+        pygame.draw.circle(self.pantalla, (0, 160, 0), (int(bx), int(by)), int(RADIO_BOLA))
 
-        # seguidor
         color = (255, 0, 0) if sim.info.get('choque') else (0, 90, 255)
         self._robot(sim.x, sim.y, sim.theta, color)
 
         i = sim.info
         c = sim.carril
         lineas = [texto,
-                  'paso {}  visible {}'.format(sim.pasos,
-                                               i.get('visible', '-')),
-                  'tam {:.2f}  x {:+.2f}  ir {:.2f}'.format(
-                      i.get('tam', 0), i.get('x', 0), i.get('proximidad', 0)),
-                  'carril val {:.2f}  d {:+.2f}  ang {:+.2f}{}'.format(
-                      c['validez'], c['desp'], c['ang'],
-                      '  FUERA' if i.get('salida_carril') else '')]
+                  f"paso {sim.pasos}  visible {i.get('visible', '-')}",
+                  f"tam {i.get('tam', 0):.2f}  x {i.get('x', 0):+.2f}  ir {i.get('proximidad', 0):.2f}",
+                  f"carril val {c['validez']:.2f}  d {c['desp']:+.2f}  ang {c['ang']:+.2f}{'  FUERA' if i.get('salida_carril') else ''}"]
+        
         if self.camara:
-            # deteccion real sobre la camara virtual (arriba) y mascara (abajo)
             img = sim.imagen_camara()
             dep = dibujar(sim.detector, img, sim.detector.procesar(img))
-            dep = np.vstack([dep[:, :dep.shape[1] // 2], dep[:, dep.shape[1] // 2:]])
+            
+            # 1. Dividir la imagen ancha en dos partes iguales de forma segura
+            h_dep, w_dep = dep.shape[:2]
+            mitad = w_dep // 2
+            parte1 = dep[:, :mitad]
+            parte2 = dep[:, mitad:mitad * 2]  # Garantiza exactamente el mismo ancho que parte1
+            
+            # 2. Apilar verticalmente
+            dep_apilada = np.vstack([parte1, parte2])
+            
+            # 3. Escalar para que llene perfectamente el panel lateral (320 x HEIGHT)
+            dep_final = cv2.resize(dep_apilada, (320, HEIGHT), interpolation=cv2.INTER_AREA)
+            
             self.pantalla.blit(pygame.image.frombuffer(
-                cv2.cvtColor(dep, cv2.COLOR_BGR2RGB).tobytes(),
-                (dep.shape[1], dep.shape[0]), 'RGB'), (WIDTH, 0))
+                cv2.cvtColor(dep_final, cv2.COLOR_BGR2RGB).tobytes(),
+                (320, HEIGHT), 'RGB'), (WIDTH, 0))
+                
         for k, l in enumerate(lineas):
-            img = self.fuente.render(l, True, (230, 230, 230))
-            self.pantalla.blit(img, (WIDTH // 2 - img.get_width() // 2,
-                                     180 + 18 * k))
+            render_img = self.fuente.render(l, True, (230, 230, 230))
+            self.pantalla.blit(render_img, (WIDTH // 2 - render_img.get_width() // 2, 180 + 18 * k))
+            
         pygame.display.flip()
         if self.fps > 0:
             self.reloj.tick(self.fps)
@@ -661,14 +659,13 @@ class Visor:
 
 
 # =====================================================================
-# NEAT
+# Controladores y Modos de Ejecución
 # =====================================================================
-
 def jugar_episodio(sim, net, seed, visor=None, texto=''):
     obs = sim.reset(seed)
     total = 0.0
     while True:
-        accion = net.activate(obs)          # tanh -> [-1, 1]
+        accion = net.activate(obs)
         obs, r, term, trunc, info = sim.step(accion)
         CONTADOR["pasos"] += 1
 
@@ -683,16 +680,14 @@ def cargar_config(ruta):
     if not os.path.exists(ruta):
         with open(ruta, 'w') as f:
             f.write(CONFIG_NEAT)
-        print('Creado {} con la configuracion por defecto.'.format(ruta))
+        print(f'Creado {ruta} con la configuración por defecto.')
     return neat.config.Config(neat.DefaultGenome, neat.DefaultReproduction,
-                              neat.DefaultSpeciesSet, neat.DefaultStagnation,
-                              ruta)
+                              neat.DefaultSpeciesSet, neat.DefaultStagnation, ruta)
 
 
 def modo_pista(args, pista):
-    print('Longitud del camino: {:.0f} px'.format(pista.longitud))
-    print('Camino sobre la carretera: {:.1f} %'.format(
-        100 * pista.fraccion_camino_en_carretera()))
+    print(f'Longitud del camino: {pista.longitud:.0f} px')
+    print(f'Camino sobre la carretera: {100 * pista.fraccion_camino_en_carretera():.1f} %')
     visor = Visor(pista, args.imagen_robot, fps=30)
     visor.pantalla.blit(visor.fondo, (0, 0))
     for p in pista.puntos:
@@ -727,14 +722,12 @@ def modo_entrenar(args, pista):
             estado['mejor'] = mejor_gen
             with open(args.modelo, 'wb') as f:
                 pickle.dump(mejor_gen, f)
-        print('  mejor de la generacion {}: {:.2f}   (record {:.2f})'.format(
-            estado['gen'], mejor_gen.fitness, estado['mejor_fit']))
+        print(f"  Mejor de la generación {estado['gen']}: {mejor_gen.fitness:.2f}   (Récord {estado['mejor_fit']:.2f})")
 
         if visor and estado['gen'] % args.mostrar_cada == 0:
             net = neat.nn.FeedForwardNetwork.create(mejor_gen, cfg)
             jugar_episodio(sim, net, seeds[0], visor,
-                           'Gen {}  fit {:.1f}'.format(estado['gen'],
-                                                       mejor_gen.fitness))
+                           f"Gen {estado['gen']}  fit {mejor_gen.fitness:.1f}")
 
     pop = neat.Population(config)
     pop.add_reporter(RegistroGeneracion(os.path.join(RUTA_LOGS, 'generaciones.csv'),
@@ -754,28 +747,24 @@ def modo_ver(args, pista):
     net = neat.nn.FeedForwardNetwork.create(genoma, config)
     sim = SimSeguir(pista, cargar_perfil(args.perfil),
                     pasos_max=args.pasos_max, vision=args.vision)
-    visor = Visor(pista, args.imagen_robot, args.fps,
-                  args.camara or args.vision)
+    visor = Visor(pista, args.imagen_robot, args.fps, args.camara or args.vision)
     seed = 0
     while True:
         seed += 1
-        total, info = jugar_episodio(sim, net, seed, visor,
-                                     'Episodio {}'.format(seed))
+        total, info = jugar_episodio(sim, net, seed, visor, f'Episodio {seed}')
         if total is None:
             break
         fin = 'choque' if info['choque'] else \
-            ('guia perdido' if info['perdido'] else
-             ('parada operativa' if info['parada_operativa'] else
-              'tiempo agotado'))
-        print('episodio {:3d}  recompensa {:8.2f}  {}'.format(seed, total, fin))
+            ('guía perdido' if info['perdido'] else
+             ('parada operativa' if info['parada_operativa'] else 'tiempo agotado'))
+        print(f'episodio {seed:3d}  recompensa {total:8.2f}  {fin}')
 
 
 def modo_manual(args, pista):
-    """P3: conducir con las flechas (arriba avanza, izquierda/derecha giran)
-    viendo la camara. V cambia geometria <-> detector real; Esc sale."""
+    """Conducir con las flechas (arriba avanza, izquierda/derecha giran)
+    viendo la cámara. V cambia geometría <-> detector real; Esc sale."""
     print(modo_manual.__doc__)
-    sim = SimSeguir(pista, cargar_perfil(args.perfil), pasos_max=10 ** 9,
-                    vision=args.vision)
+    sim = SimSeguir(pista, cargar_perfil(args.perfil), pasos_max=10 ** 9, vision=args.vision)
     visor = Visor(pista, args.imagen_robot, fps=int(1 / DT), camara=True)
     sim.reset(seed=1)
     while True:
@@ -785,15 +774,13 @@ def modo_manual(args, pista):
         accion = [1.0 if t[pygame.K_UP] else -1.0,
                   float(t[pygame.K_LEFT]) - float(t[pygame.K_RIGHT])]
         _, _, term, _, info = sim.step(accion)
-        if not visor.dibujar(sim, 'MANUAL - {}'.format(
-                'detector' if sim.vision else 'geometria')):
+        if not visor.dibujar(sim, f"MANUAL - {'detector' if sim.vision else 'geometría'}"):
             break
-        if any(e.type == pygame.KEYDOWN and e.key == pygame.K_v
-               for e in visor.eventos):
+        if any(e.type == pygame.KEYDOWN and e.key == pygame.K_v for e in visor.eventos):
             sim.vision = not sim.vision
         if term:
-            print('fin:', 'choque' if info['choque'] else 'guia perdido'
-                  if info['perdido'] else 'parada operativa')
+            fin_razon = 'choque' if info['choque'] else ('guía perdido' if info['perdido'] else 'parada operativa')
+            print('Fin:', fin_razon)
             sim.reset(seed=sim.pasos)
 
 
@@ -805,23 +792,19 @@ def main():
     m.add_argument('--ver', action='store_true')
     m.add_argument('--manual', action='store_true')
     p.add_argument('--generaciones', type=int, default=50)
-    p.add_argument('--episodios', type=int, default=3,
-                   help='episodios por genoma (se promedia)')
+    p.add_argument('--episodios', type=int, default=3, help='Episodios por genoma (se promedia)')
     p.add_argument('--pasos-max', type=int, default=400)
-    p.add_argument('--mostrar-cada', type=int, default=0,
-                   help='ensenar al mejor cada N generaciones (0 = nunca)')
+    p.add_argument('--mostrar-cada', type=int, default=0, help='Enseñar al mejor cada N generaciones (0 = nunca)')
     p.add_argument('--fps', type=int, default=30)
     p.add_argument('--config', default=RUTA_CONFIG)
     p.add_argument('--modelo', default=RUTA_MODELO)
     p.add_argument('--imagen-robot', default=RUTA_IMG_ROBOT)
     p.add_argument('--perfil', default=RUTA_PERFIL)
-    p.add_argument('--camara', action='store_true',
-                   help='mostrar la camara virtual con la deteccion')
-    p.add_argument('--vision', action='store_true',
-                   help='carril con el detector real (mas lento)')
+    p.add_argument('--camara', action='store_true', help='Mostrar la cámara virtual con la detección')
+    p.add_argument('--vision', action='store_true', help='Carril con el detector real (más lento)')
     args = p.parse_args()
 
-    pista = Pista()
+    pista = Pista("carretera2.png")
     if args.pista:
         modo_pista(args, pista)
     elif args.entrenar:

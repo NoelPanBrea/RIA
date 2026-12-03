@@ -259,7 +259,7 @@ class RoboboSeguirEnv(gym.Env):
         self._img = None
         self._t_img = 0.0
         self.nodo.create_subscription(
-            Image, perfil['camara']['topic'], self._cb_img, 1)
+            Image, NS_PHONE + '/camera/image_raw', self._cb_img, 1)
 
         # el modulo sim solo se usa para reiniciar y guardar la pose
         self.cli_reset = None

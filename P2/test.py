@@ -1,4 +1,4 @@
-from p2_seguir_env import RoboboSeguirEnv
+from p3_seguir_env import RoboboSeguirEnv
 import math
 
 

@@ -38,8 +38,8 @@ import math
 import neat
 import numpy as np
 
-from p2_seguir_env import RoboboSeguirEnv, calibrar
-from p2_modelwrapper import RegistroPasos
+from p3_seguir_env import RoboboSeguirEnv, calibrar
+from p3_modelwrapper import RegistroPasos
 from p3_comun import cargar_perfil, N_OBS
 
 RUTA_PERFIL = 'perfiles/perfil_sim.json'
