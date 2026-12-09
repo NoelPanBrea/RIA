@@ -23,6 +23,9 @@ No depende de ROS: sirve en el entorno ROS y en ReSim.
 """
 
 import math
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
 import numpy as np
@@ -118,8 +121,9 @@ class DetectorCarril:
         return res
 
 
-def dibujar(det, frame, res):
-    """Imagen de depuracion: deteccion encima de la imagen y mascara al lado."""
+def dibujar(det, frame, res, guia=None, vertical=False):
+    """Imagen de depuracion: deteccion encima de la imagen y mascara al lado
+    (debajo con vertical). guia = (x0, y0, x1, y1, texto) para recuadrarlo."""
     img, m = det.mascara(frame)
     cv2.rectangle(img, (0, det.y0), (det.ancho - 1, det.y1 - 1), (255, 200, 0), 1)
     for y, xi, xd, c in res['bandas']:
@@ -130,4 +134,75 @@ def dibujar(det, frame, res):
     cv2.putText(img, 'val {:.2f} d {:+.2f} ang {:+.2f}'.format(
         res['validez'], res['desp'], res['ang']), (4, 14),
         cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1, cv2.LINE_AA)
-    return np.hstack([img, cv2.cvtColor(m, cv2.COLOR_GRAY2BGR)])
+    if guia is not None:
+        x0, y0, x1, y1, texto = guia
+        cv2.rectangle(img, (int(x0), int(y0)), (int(x1), int(y1)), (0, 165, 255), 2)
+        cv2.putText(img, texto, (int(x0), max(10, int(y0) - 4)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 165, 255), 1, cv2.LINE_AA)
+    pila = np.vstack if vertical else np.hstack
+    return pila([img, cv2.cvtColor(m, cv2.COLOR_GRAY2BGR)])
+
+
+class Vista:
+    """Ventana de OpenCV si hay pantalla; si no, http://localhost:puerto."""
+
+    def __init__(self, puerto=8080):
+        self.puerto = puerto
+        self.ventana = os.name == 'nt' or bool(os.environ.get('DISPLAY'))
+        self.jpeg, self.n = None, 0
+        self.cond = threading.Condition()
+        if not self.ventana:
+            self._servidor()
+
+    def _servidor(self):
+        vista = self
+
+        class Manejador(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                try:
+                    if self.path != '/stream':
+                        cuerpo = (b'<html><body style="background:#111;margin:0">'
+                                  b'<img src="/stream" style="width:640px;'
+                                  b'image-rendering:pixelated"></body></html>')
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'text/html')
+                        self.end_headers()
+                        self.wfile.write(cuerpo)
+                        return
+                    self.send_response(200)
+                    self.send_header('Content-Type',
+                                     'multipart/x-mixed-replace; boundary=f')
+                    self.end_headers()
+                    visto = -1
+                    while True:
+                        with vista.cond:
+                            vista.cond.wait_for(lambda: vista.n != visto, 2.0)
+                            jpeg, visto = vista.jpeg, vista.n
+                        if jpeg is not None:
+                            self.wfile.write(b'--f\r\nContent-Type: image/jpeg\r\n\r\n'
+                                             + jpeg + b'\r\n')
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        servidor = ThreadingHTTPServer(('0.0.0.0', self.puerto), Manejador)
+        servidor.daemon_threads = True
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        print('Camara en directo: http://localhost:{}'.format(self.puerto))
+
+    def mostrar(self, img):
+        if self.ventana:
+            try:
+                cv2.imshow('Robobo - camara', img)
+                cv2.waitKey(1)
+                return
+            except cv2.error:            # OpenCV sin interfaz grafica
+                self.ventana = False
+                self._servidor()
+        ok, jpg = cv2.imencode('.jpg', img)
+        if ok:
+            with self.cond:
+                self.jpeg, self.n = jpg.tobytes(), self.n + 1
+                self.cond.notify_all()

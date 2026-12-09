@@ -2,16 +2,23 @@
 """
 Practica 1 - Entorno de Gymnasium para seguir al robot guia.
 
-El seguidor ve la pelota verde del guia con el modulo de blobs y tiene
-que mantenerla centrada y a buena distancia.
+P3: el seguidor detecta al propio guia, sin pelota verde, con el topic
+detected_object (readDetectedObject) y tiene que mantenerlo centrado y a
+buena distancia. Ademas detecta el carril en camera/image_raw
+(percepcion_carril.py). La camara, el carril, el guia, v/w y la seguridad
+se leen del perfil (perfiles/perfil_sim.json o perfil_real.json).
 
-P3: ademas detecta el carril en camera/image_raw (percepcion_carril.py).
-La camara, el carril, v/w y la seguridad se leen del perfil
-(perfiles/perfil_sim.json o perfil_real.json).
+La caja del guia se redescribe igual que el blob de la P1 y la P2 (asi
+sirve lo aprendido en ReSim): x de -1 a 1 y tamano de 0 a 1, con el
+tamano proporcional al ancho de la caja (~1/distancia), calibrado con
+guia.ancho_ref_frac (ancho de la caja con el guia a 0.20 m).
 
-Lanzar antes el puente:
+Con vista (--ver en p3_seguir_entrenar.py) se ve en directo la imagen de
+la camara con el carril y el guia recuadrado, y la mascara debajo.
+
+Lanzar antes el puente (sin -p modules se cargan todos los modulos):
     ros2 run robobo_ros2 robobo_container --ros-args \
-         -p ip:=host.docker.internal -p modules:="['blob','sim']"
+         -p ip:=host.docker.internal
 """
 
 import math
@@ -29,10 +36,11 @@ from rclpy.node import Node
 from std_msgs.msg import Int32MultiArray
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Image
+from rosidl_runtime_py.utilities import get_message, get_service
 
 # Interfaces propias del puente. El módulo sim las usa para hablar con
 # el simulador; no existen cuando se trabaja con el robot real.
-from robobo_ros2_interfaces.msg import BlobArray, RobotLocation
+from robobo_ros2_interfaces.msg import RobotLocation
 from robobo_ros2_interfaces.srv import ResetSimulation
 
 from percepcion_carril import DetectorCarril, dibujar
@@ -58,9 +66,7 @@ NS_SIM = NS + '/sim'
 
 CALIBRADO = False   # poner a True cuando esten medidos
 
-BLOB_X_MAX = 100.0  # la x del blob va de 0 a 100
-
-# size del blob
+# bandas de separacion (las mismas que en la P2 y en ReSim)
 SIZE_LEJOS = 100
 SIZE_CERCA = 250.0
 SIZE_MUY_CERCA = 300.0
@@ -87,7 +93,7 @@ T_MUY_LEJOS = T_LEJOS * 0.45 / 0.90   # equivale a 0.90 m
 T_MUY_CERCA = T_CERCA * math.sqrt(SIZE_MUY_CERCA / SIZE_CERCA)
 
 ESPERA_MAX_S = 3.0
-T_PERDIDO_S = 3.0    # segundos sin ver la pelota para darlo por perdido
+T_PERDIDO_S = 3.0    # segundos sin ver al guia para darlo por perdido
 
 # pesos de la recompensa
 CASTIGO_LEJOS = 0.5
@@ -100,7 +106,7 @@ R_CHOQUE = 10.0
 R_PERDIDO = 10.0
 
 
-def lista_blobs(msg):
+def lista_mensaje(msg):
     # cojo el primer campo del mensaje que sea una lista
     for nombre, tipo in msg.get_fields_and_field_types().items():
         if tipo.startswith('sequence') or tipo.endswith(']'):
@@ -108,22 +114,49 @@ def lista_blobs(msg):
     return []
 
 
-def blob_verde(msg):
-    """Devuelve (x, y, size) del blob verde o None si no se ve."""
-    for b in lista_blobs(msg):
-        if 'green' in str(b.color).lower() and b.size > 0:
-            return (float(b.x), float(b.y), float(b.size))
+def _campo(o, *nombres):
+    for n in nombres:
+        if hasattr(o, n):
+            return getattr(o, n)
     return None
 
 
-def x_normalizada(x):
+def leer_detecciones(msg):
+    """Lista de (x, y, ancho, alto, etiqueta, confianza) del mensaje de
+    detected_object. Como en robobopy (DetectedObject), x e y son el centro
+    de la caja en pixeles y ancho y alto su tamano en pixeles."""
+    res = []
+    for o in (lista_mensaje(msg) or [msg]):
+        x, y = _campo(o, 'x', 'posx', 'cx'), _campo(o, 'y', 'posy', 'cy')
+        w, h = _campo(o, 'width', 'w', 'ancho'), _campo(o, 'height', 'h', 'alto')
+        if None in (x, y, w, h) or w <= 0:
+            continue
+        res.append((float(x), float(y), float(w), float(h),
+                    str(_campo(o, 'label', 'etiqueta', 'name') or ''),
+                    float(_campo(o, 'confidence', 'confianza', 'score') or 1.0)))
+    return res
+
+
+def deteccion_guia(detecciones, cfg_guia):
+    """La deteccion del guia: la de mas confianza entre las que superan
+    confianza_min (y tienen una de las etiquetas, si se dan). None si no."""
+    etiquetas = [e.lower() for e in cfg_guia.get('etiquetas', [])]
+    validas = [d for d in detecciones
+               if d[5] >= cfg_guia['confianza_min']
+               and (not etiquetas or d[4].lower() in etiquetas)]
+    return max(validas, key=lambda d: d[5]) if validas else None
+
+
+def x_normalizada(x, ancho_img):
     # 0 en el centro, positivo a la derecha
-    mitad = BLOB_X_MAX / 2.0
+    mitad = ancho_img / 2.0
     return float(min(max((x - mitad) / mitad, -1.0), 1.0))
 
 
-def tam_normalizado(size):
-    return float(min(T_CERCA * math.sqrt(max(size, 0.0) / SIZE_CERCA), 1.0))
+def tam_normalizado(ancho_caja, ancho_img, ancho_ref_frac):
+    # el ancho de la caja va con 1/distancia: con el guia a 0.20 m mide
+    # ancho_ref_frac y el tamano vale T_CERCA (lo mismo que en ReSim)
+    return float(min(T_CERCA * (ancho_caja / ancho_img) / ancho_ref_frac, 1.0))
 
 
 def proximidad_ir(ir):
@@ -133,33 +166,49 @@ def proximidad_ir(ir):
                      for i in IR_FRONTALES))
 
 
-def activar_solo_verde(nodo):
-    """Llama al servicio para que solo detecte el verde."""
-    nombre = NS_PHONE + '/set_active_color_blobs'
-    try:
-        from rosidl_runtime_py.utilities import get_service
+def suscribir_detecciones(nodo, topic, callback):
+    """Se suscribe a detected_object. El tipo del mensaje se lee del grafo
+    de ROS (no esta documentado). Si el topic del perfil no existe se busca
+    uno que acabe en detected_object. Devuelve el topic o None."""
+    t0 = time.time()
+    while time.time() - t0 < 3.0:
+        topics = dict(nodo.get_topic_names_and_types())
+        if topic not in topics:
+            topic = next((n for n in topics if n.endswith('detected_object')),
+                         topic)
+        if topic in topics:
+            nodo.create_subscription(get_message(topics[topic][0]), topic,
+                                     callback, 1)
+            return topic
+        rclpy.spin_once(nodo, timeout_sec=0.1)
+    print('AVISO: no existe el topic {}: el guia nunca se vera. Lanzar el '
+          'puente con el modulo de deteccion de objetos.'.format(topic))
+    return None
 
-        tipos = None
-        t0 = time.time()
-        while tipos is None and time.time() - t0 < 3.0:
-            tipos = dict(nodo.get_service_names_and_types()).get(nombre)
-            if tipos is None:
-                rclpy.spin_once(nodo, timeout_sec=0.1)
-        if tipos is None:
-            raise RuntimeError('el servicio no aparece')
 
-        Servicio = get_service(tipos[0])
-        cliente = nodo.create_client(Servicio, nombre)
-        if not cliente.wait_for_service(timeout_sec=2.0):
-            raise RuntimeError('el servicio no responde')
+def activar_deteccion_objetos(nodo):
+    """Si el puente tiene un servicio para arrancar el reconocimiento de
+    objetos (startObjectRecognition), lo llama."""
+    for nombre, tipos in nodo.get_service_names_and_types():
+        n = nombre.lower()
+        if nombre.startswith(NS) and 'object' in n and 'start' in n:
+            try:
+                cliente = nodo.create_client(get_service(tipos[0]), nombre)
+                if cliente.wait_for_service(timeout_sec=2.0):
+                    futuro = cliente.call_async(get_service(tipos[0]).Request())
+                    rclpy.spin_until_future_complete(nodo, futuro, timeout_sec=3.0)
+                nodo.destroy_client(cliente)
+            except Exception as e:
+                print('AVISO: no se ha podido llamar a {} ({}).'.format(nombre, e))
 
-        peticion = Servicio.Request()
-        for color in ('red', 'green', 'blue', 'custom'):
-            setattr(peticion, color, color == 'green')
-        futuro = cliente.call_async(peticion)
-        rclpy.spin_until_future_complete(nodo, futuro, timeout_sec=3.0)
-    except Exception as e:
-        print('AVISO: no se ha podido activar solo el verde ({}).'.format(e))
+
+def caja_en_vista(det, ancho_img, ancho_vista, alto_img, alto_vista, texto):
+    """Caja del guia en pixeles de la imagen redimensionada (para dibujar)."""
+    x, y, w, h = det[:4]
+    fx, fy = ancho_vista / ancho_img, alto_vista / alto_img
+    return ((x - w / 2) * fx, (y - h / 2) * fy, (x + w / 2) * fx,
+            (y + h / 2) * fy, texto)
+
 
 def imagen_bgr(msg):
     """sensor_msgs/Image (rgb8, bgr8, rgba8 o bgra8) -> imagen BGR."""
@@ -199,13 +248,13 @@ def mover_tilt(nodo, angulo):
         print('AVISO: no se ha podido mover el tilt ({}).'.format(e))
 
 class RoboboSeguirEnv(gym.Env):
-    """Seguir al guia por la pelota verde.
+    """Seguir al guia detectado con detected_object.
 
-    Observacion (7 valores):
-        0  x del blob, de -1 a 1 (si no se ve, la ultima)
-        1  tamano del blob, de 0 a 1 (si no se ve, el ultimo)
-        2  1 si se ve la pelota, 0 si no
-        3  tiempo sin verla, de 0 a 1
+    Observacion (11 valores):
+        0  x del guia, de -1 a 1 (si no se ve, la ultima)
+        1  tamano del guia, de 0 a 1 (si no se ve, el ultimo)
+        2  1 si se ve al guia, 0 si no
+        3  tiempo sin verlo, de 0 a 1
         4  proximidad de los IR frontales
         5  velocidad lineal del paso anterior
         6  velocidad angular del paso anterior
@@ -222,7 +271,7 @@ class RoboboSeguirEnv(gym.Env):
     metadata = {'render_modes': []}
 
     def __init__(self, perfil, pasos_max=300, usar_simulador=True,
-                 verbose=False):
+                 verbose=False, vista=None):
         super().__init__()
 
         pol, seg = perfil['politica'], perfil['seguridad']
@@ -233,6 +282,8 @@ class RoboboSeguirEnv(gym.Env):
         self.umbral_salida = perfil['carril']['umbral_salida']
         self.tilt = perfil['camara']['tilt_grados']
         self.detector = DetectorCarril(perfil['carril'], perfil['camara'])
+        self.cfg_guia = perfil['guia']
+        self.vista = vista          # percepcion_carril.Vista o None
         self.mem_carril = MemoriaCarril(self.t_max_sin_carril)
         self.pasos_max = pasos_max
         self.verbose = verbose
@@ -249,17 +300,18 @@ class RoboboSeguirEnv(gym.Env):
             Twist, NS_BASE + '/cmd_vel', 10)
 
         self._n_msgs = 0
-        self._n_blob = 0
-        self._blob = None
+        self._n_img = 0
+        self._det = []          # detecciones del ultimo mensaje
+        self._t_det = 0.0
+        self._guia = None       # deteccion usada como guia en este paso
         self._ir = None
-        self.nodo.create_subscription(
-            BlobArray, NS_PHONE + '/color_blobs', self._cb_blobs, 1)
         self.nodo.create_subscription(
             Int32MultiArray, NS_BASE + '/ir', self._cb_ir, 1)
         self._img = None
         self._t_img = 0.0
-        self.nodo.create_subscription(
-            Image, NS_PHONE + '/camera/image_raw', self._cb_img, 1)
+        self.topic_img = perfil['camara']['topic']
+        self.nodo.create_subscription(Image, self.topic_img, self._cb_img, 1)
+        suscribir_detecciones(self.nodo, self.cfg_guia['topic'], self._cb_det)
 
         # el modulo sim solo se usa para reiniciar y guardar la pose
         self.cli_reset = None
@@ -275,7 +327,7 @@ class RoboboSeguirEnv(gym.Env):
             self.nodo.create_subscription(
                 RobotLocation, NS_SIM + '/robot_location', self._cb_pose, 1)
 
-        activar_solo_verde(self.nodo)
+        activar_deteccion_objetos(self.nodo)
 
         self.observation_space = spaces.Box(
             low=np.array(OBS_BAJO, dtype=np.float32),
@@ -292,7 +344,7 @@ class RoboboSeguirEnv(gym.Env):
         self._t_visto = time.time()
 
         # esperar a que llegue algo antes de empezar
-        self._esperar_blob_nuevo(inicial=True)
+        self._esperar_imagen_nueva(inicial=True)
         t0 = time.time()
         while self._ir is None and time.time() - t0 < 2.0:
             rclpy.spin_once(self.nodo, timeout_sec=0.05)
@@ -301,15 +353,17 @@ class RoboboSeguirEnv(gym.Env):
 
     # ---------- ROS ----------
 
-    def _cb_blobs(self, msg):
-        self._blob = blob_verde(msg)
-        self._n_blob += 1
+    def _cb_det(self, msg):
+        self._det = leer_detecciones(msg)
+        self._t_det = time.time()
         self._n_msgs += 1
 
     def _cb_img(self, msg):
         # se guarda el mensaje y la hora de llegada; se decodifica al usarlo
         self._img = msg
         self._t_img = time.time()
+        self._n_img += 1
+        self._n_msgs += 1
 
     def _cb_ir(self, msg):
         self._ir = list(msg.data)
@@ -329,19 +383,21 @@ class RoboboSeguirEnv(gym.Env):
             if vacias >= 3:
                 return
 
-    def _esperar_blob_nuevo(self, inicial=False):
-        # espera un mensaje de blobs nuevo, asi la observacion es
-        # posterior a la accion
-        objetivo = self._n_blob + 1
+    def _esperar_imagen_nueva(self, inicial=False):
+        # espera una imagen nueva, asi la observacion es posterior a la
+        # accion (detected_object solo llega cuando hay algo detectado, no
+        # sirve para sincronizar)
+        objetivo = self._n_img + 1
         t0 = time.time()
-        while self._n_blob < objetivo:
+        while self._n_img < objetivo:
             rclpy.spin_once(self.nodo, timeout_sec=0.05)
             if time.time() - t0 > ESPERA_MAX_S:
                 raise RuntimeError(
-                    'No llegan mensajes de {}/color_blobs. Mirar que el '
-                    'puente este lanzado con el modulo blob.'.format(NS_PHONE)
+                    'No llegan imagenes de {}. Mirar que el puente este '
+                    'lanzado con la camara.'.format(self.topic_img)
                     if inicial else
-                    'Han dejado de llegar los blobs en mitad del episodio.')
+                    'Han dejado de llegar imagenes en mitad del episodio.')
+
 
     def _publicar_velocidad(self, v, w):
         msg = Twist()
@@ -363,18 +419,36 @@ class RoboboSeguirEnv(gym.Env):
     # ---------- Observacion ----------
 
     def _percibir(self):
-        """Devuelve (visible, segundos sin ver la pelota, proximidad IR)."""
+        """Devuelve (visible, segundos sin ver al guia, proximidad IR)."""
         ahora = time.time()
-        visible = self._blob is not None
+        g = self.cfg_guia
+        ancho_img = g['ancho_imagen_px'] or (
+            self._img.width if self._img is not None
+            else self.detector.ancho)
+        alto_img = g['alto_imagen_px'] or (
+            self._img.height if self._img is not None
+            else self.detector.alto)
+        # guia: deteccion reciente, con confianza suficiente
+        reciente = ahora - self._t_det <= g['edad_max_s']
+        self._guia = deteccion_guia(self._det, g) if reciente else None
+        visible = self._guia is not None
         if visible:
-            self._x_ult = x_normalizada(self._blob[0])
-            self._tam_ult = tam_normalizado(self._blob[2])
+            self._x_ult = x_normalizada(self._guia[0], ancho_img)
+            self._tam_ult = tam_normalizado(self._guia[2], ancho_img,
+                                            g['ancho_ref_frac'])
             self._t_visto = ahora
         # carril: la ultima imagen (si es mas vieja que edad_max_s la
         # validez es 0)
         frame = imagen_bgr(self._img) if self._img is not None else None
         self._carril = self.detector.procesar(frame, ahora - self._t_img)
         self._sin_carril = self.mem_carril.actualizar(ahora, self._carril)
+        if self.vista is not None and frame is not None:
+            caja = None if not visible else caja_en_vista(
+                self._guia, ancho_img, self.detector.ancho, alto_img,
+                self.detector.alto, 'guia {:.2f} x {:+.2f} tam {:.2f}'.format(
+                    self._guia[5], self._x_ult, self._tam_ult))
+            self.vista.mostrar(dibujar(self.detector, frame, self._carril,
+                                       caja, vertical=True))
         return visible, ahora - self._t_visto, proximidad_ir(self._ir)
 
     def _observacion(self, visible, sin_ver, prox):
@@ -444,7 +518,7 @@ class RoboboSeguirEnv(gym.Env):
         self._tam_ult = 0.0
 
         self._vaciar_cola()
-        self._esperar_blob_nuevo()
+        self._esperar_imagen_nueva()
 
         self._t_visto = time.time()
         self.detector.reiniciar()
@@ -463,7 +537,7 @@ class RoboboSeguirEnv(gym.Env):
         time.sleep(self.paso_s)
 
         self._vaciar_cola()
-        self._esperar_blob_nuevo()
+        self._esperar_imagen_nueva()
 
         self.pasos += 1
         self.ultima_accion = accion
@@ -493,7 +567,7 @@ class RoboboSeguirEnv(gym.Env):
             'en_banda': en_banda,
             'x': self._x_ult,
             'tam': self._tam_ult,
-            'size': self._blob[2] if visible else 0.0,
+            'confianza': self._guia[5] if visible else 0.0,
             'proximidad': prox,
             'choque': choque,
             'perdido': perdido,
@@ -533,85 +607,111 @@ class RoboboSeguirEnv(gym.Env):
             pass
 
 
-def calibrar(perfil, carpeta=None):
-    """Imprime el blob verde, los IR y el carril para calibrar. Con
+def calibrar(perfil, carpeta=None, vista=None):
+    """Imprime la deteccion del guia, los IR y el carril para calibrar. Con
     'carpeta' guarda cada segundo la imagen de la camara con la deteccion
-    (para ajustar la seccion carril del perfil). Se para con Ctrl-C."""
+    (para ajustar las secciones carril y guia del perfil); con 'vista' la
+    ensena en directo. Se para con Ctrl-C.
+
+    Para guia.ancho_ref_frac: colocar el guia a 0.20 m (del centro del
+    seguidor a la trasera del guia, como en ReSim) y apuntar ancho_frac.
+    Con el guia a 0.25, 0.35 y 0.50 m se comprueba que tam baja como
+    1/distancia, en simulacion y en el robot real."""
     import os
     if not rclpy.ok():
         rclpy.init()
     nodo = Node('p1_seguir_medida')
 
-    estado = {'msg': None, 'n': 0, 'ir': None, 'img': None, 't_img': 0.0,
-              'n_img': 0}
+    g = perfil['guia']
+    estado = {'det': [], 't_det': 0.0, 'n_det': 0, 'ir': None, 'img': None,
+              't_img': 0.0, 'n_img': 0, 'crudo': None}
     det = DetectorCarril(perfil['carril'], perfil['camara'])
 
     def cb_img(m):
         estado.update(img=m, t_img=time.time(), n_img=estado['n_img'] + 1)
 
+    def cb_det(m):
+        if estado['crudo'] is None:
+            estado['crudo'] = m
+        estado.update(det=leer_detecciones(m), t_det=time.time(),
+                      n_det=estado['n_det'] + 1)
+
     nodo.create_subscription(Image, perfil['camara']['topic'], cb_img, 1)
+    suscribir_detecciones(nodo, g['topic'], cb_det)
+    nodo.create_subscription(
+        Int32MultiArray, NS_BASE + '/ir',
+        lambda m: estado.__setitem__('ir', list(m.data)), 1)
     if carpeta:
         os.makedirs(carpeta, exist_ok=True)
     t_guardado = t0 = time.time()
 
-    def cb_blobs(m):
-        estado['msg'] = m
-        estado['n'] += 1
-
-    nodo.create_subscription(
-        BlobArray, NS_PHONE + '/color_blobs', cb_blobs, 1)
-    nodo.create_subscription(
-        Int32MultiArray, NS_BASE + '/ir',
-        lambda m: estado.__setitem__('ir', list(m.data)), 1)
-
-    activar_solo_verde(nodo)
+    activar_deteccion_objetos(nodo)
     mover_tilt(nodo, perfil['camara']['tilt_grados'])
     time.sleep(2.0)
-    
-    print('{:>8s} {:>8s} {:>9s} {:>8s} {:>8s} {:>8s}   carril'
-          .format('x', 'y', 'size', 'x_norm', 'tam', 'ir_max'))
 
-    vistos = 0
+    print('{:>7s} {:>7s} {:>6s} {:>6s} {:>9s} {:>5s} {:>6s} {:>9s} {:>6s} {:>6s}'
+          '   carril'.format('x', 'y', 'ancho', 'alto', 'etiqueta', 'conf',
+                             'x_norm', 'ancho_frac', 'tam', 'ir_max'))
+
+    vistas = 0
     crudo_impreso = False
-    t_ultimo = time.time()
+    t_ultimo = t_linea = time.time()
     try:
         while rclpy.ok():
             rclpy.spin_once(nodo, timeout_sec=0.5)
-            if estado['n'] == vistos:
+            if estado['n_img'] == vistas:
                 if time.time() - t_ultimo > 3.0:
-                    print('No llegan mensajes de {}/color_blobs'
-                          .format(NS_PHONE))
+                    print('No llegan imagenes de {}'.format(
+                        perfil['camara']['topic']))
                     t_ultimo = time.time()
                 continue
-            vistos = estado['n']
+            vistas = estado['n_img']
             t_ultimo = time.time()
 
-            msg = estado['msg']
-            if not crudo_impreso and len(lista_blobs(msg)) > 0:
+            if not crudo_impreso and estado['crudo'] is not None:
                 # el primer mensaje entero, para ver como viene
-                print('Mensaje:', msg)
+                print('Mensaje de detected_object:', estado['crudo'])
                 crudo_impreso = True
 
             ir = estado['ir']
             ir_max = max(ir[i] for i in IR_FRONTALES) if ir else 0
-            frame = imagen_bgr(estado['img']) if estado['img'] else None
+            m = estado['img']
+            frame = imagen_bgr(m) if m else None
             res = det.procesar(frame, time.time() - estado['t_img'])
             carril = 'val {:.2f} d {:+.2f} ang {:+.2f}  ({:.1f} img/s)'.format(
                 res['validez'], res['desp'], res['ang'],
                 estado['n_img'] / (time.time() - t0))
-            verde = blob_verde(msg)
-            if verde is None:
-                print('{:>44s} {:8d}   {}'.format('(no se ve la pelota)',
+            ancho_img = g['ancho_imagen_px'] or (m.width if m else det.ancho)
+            alto_img = g['alto_imagen_px'] or (m.height if m else det.alto)
+            reciente = time.time() - estado['t_det'] <= g['edad_max_s']
+            guia = deteccion_guia(estado['det'], g) if reciente else None
+            caja = None
+            imprimir = time.time() - t_linea >= 0.2     # unas 5 lineas/s
+            if imprimir:
+                t_linea = time.time()
+            if guia is None and imprimir:
+                print('{:>66s} {:6d}   {}'.format('(no se ve al guia)',
                                                   ir_max, carril))
-            else:
-                x, y, size = verde
-                print('{:8.1f} {:8.1f} {:9.1f} {:+8.2f} {:8.2f} {:8d}   {}'
-                      .format(x, y, size, x_normalizada(x),
-                              tam_normalizado(size), ir_max, carril))
-            if carpeta and frame is not None and time.time() - t_guardado > 1:
-                t_guardado = time.time()
-                cv2.imwrite(os.path.join(carpeta, 'carril_{}.png'.format(
-                    int(t_guardado))), dibujar(det, frame, res))
+            elif guia is not None:
+                x, y, w, h, etiqueta, conf = guia
+                xn = x_normalizada(x, ancho_img)
+                tam = tam_normalizado(w, ancho_img, g['ancho_ref_frac'])
+                if imprimir:
+                        print('{:7.1f} {:7.1f} {:6.1f} {:6.1f} {:>9s} {:5.2f} {:+6.2f} '
+                          '{:9.3f} {:6.2f} {:6d}   {}'.format(
+                              x, y, w, h, etiqueta[:9], conf, xn, w / ancho_img,
+                              tam, ir_max, carril))
+                caja = caja_en_vista(guia, ancho_img, det.ancho, alto_img,
+                                     det.alto, 'guia {:.2f} x {:+.2f} tam {:.2f}'
+                                     .format(conf, xn, tam))
+            if frame is not None and (vista is not None or carpeta):
+                img = dibujar(det, frame, res, caja, vertical=True)
+                if vista is not None:
+                    vista.mostrar(img)
+                if carpeta and time.time() - t_guardado > 1:
+                    t_guardado = time.time()
+                    cv2.imwrite(os.path.join(carpeta, 'carril_{}.png'.format(
+                        int(t_guardado))), img)
     except KeyboardInterrupt:
         pass
     finally:

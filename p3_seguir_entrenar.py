@@ -25,6 +25,12 @@ perfil_real.json); de el salen tambien el modelo y el config de NEAT
     python3 p2_seguir_entrenar.py --calibrar --capturas capturas_carril
     python3 p2_seguir_entrenar.py --evaluar --perfil perfiles/perfil_real.json \
         --configuracion C4
+
+--ver ensena en directo lo que ve el robot (camara con el carril y el guia
+recuadrado, mascara debajo) al calibrar, entrenar, evaluar o en aleatorio:
+en una ventana si hay pantalla; si no, en http://localhost:8080.
+    python3 p3_seguir_entrenar.py --calibrar --ver
+    python3 p3_seguir_entrenar.py --evaluar --ver --perfil perfiles/perfil_real.json
 """
 
 import argparse
@@ -41,6 +47,7 @@ import numpy as np
 from p3_seguir_env import RoboboSeguirEnv, calibrar
 from p3_modelwrapper import RegistroPasos
 from p3_comun import cargar_perfil, N_OBS
+from percepcion_carril import Vista
 
 RUTA_PERFIL = 'perfiles/perfil_sim.json'
 RUTA_LOGS = 'logs_P3'
@@ -242,8 +249,61 @@ def modo_evaluar(args):
 # Ejecucion de episodios y metricas
 # =====================================================================
 
+class ContadorParadas:
+    """Paradas del guia y paradas superadas, estimadas con lo que hace el
+    seguidor (no hay posicion del guia en el robot real): una parada es
+    que el seguidor se queda casi quieto (v < 15 % de v_max) viendo al guia
+    durante al menos T_MIN_S; se supera si despues vuelve a avanzar
+    (v > 40 % de v_max) viendo al guia, sin chocar ni perderlo."""
+
+    T_MIN_S = 1.0
+
+    def __init__(self, v_max):
+        self.v_max = v_max
+        self.paradas = self.superadas = 0
+        self.estado, self.t = 'marcha', 0.0
+
+    def actualizar(self, t, v, visible, choque):
+        quieto = visible and v < 0.15 * self.v_max
+        if self.estado == 'marcha' and quieto:
+            self.estado, self.t = 'quieto', t
+        elif self.estado == 'quieto':
+            if not quieto:
+                self.estado = 'marcha'
+            elif t - self.t >= self.T_MIN_S:
+                self.estado = 'parada'
+                self.paradas += 1
+        elif self.estado == 'parada':
+            if choque:
+                self.estado = 'marcha'           # no superada
+            elif visible and v > 0.4 * self.v_max:
+                self.superadas += 1
+                self.estado = 'marcha'
+
+
+def guardar_recorrido(fila):
+    """Una fila por recorrido en logs_P3/recorridos.csv (se va anadiendo)."""
+    import csv
+    os.makedirs(RUTA_LOGS, exist_ok=True)
+    ruta = os.path.join(RUTA_LOGS, 'recorridos.csv')
+    nuevo = not os.path.exists(ruta)
+    with open(ruta, 'a', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=list(fila))
+        if nuevo:
+            w.writeheader()
+        w.writerow(fila)
+
+
 def resumen(env, politica, episodios, titulo):
-    """Ejecuta episodios e imprime como ha ido cada uno."""
+    """Ejecuta episodios e imprime como ha ido cada uno. Ademas de lo de
+    la P2, cuenta las metricas del enunciado de la P3 por recorrido:
+    completado sin intervencion, salidas de carril, contactos con el guia y
+    paradas del guia superadas (estimadas, ver ContadorParadas). Cada
+    recorrido se anade a logs_P3/recorridos.csv."""
+    base = env.unwrapped
+    configuracion = getattr(env, 'configuracion', '')
+    entorno = 'sim' if base.cli_reset is not None else 'real'
+    salidas_ep, contactos_ep, paradas_ep, superadas_ep = [], [], [], []
     recompensas = []
     longitudes = []
     frac_visible = []
@@ -272,6 +332,10 @@ def resumen(env, politica, episodios, titulo):
         grad_cnt = 0
         n_carril = 0
         n_fuera = 0
+        n_salidas = 0
+        n_contactos = 0
+        fuera_ant = choque_ant = False
+        contador = ContadorParadas(base.v_max * base.escala_v)
         info = {}
         terminado = False
         truncado = False
@@ -293,6 +357,12 @@ def resumen(env, politica, episodios, titulo):
             sep_cnt += info['tam'] 
             n_carril += int(info['carril_valido'])
             n_fuera += int(info['salida_carril'])
+            # salidas y contactos: cada vez que empiezan, no cada paso
+            n_salidas += int(info['salida_carril'] and not fuera_ant)
+            n_contactos += int(info['choque'] and not choque_ant)
+            fuera_ant, choque_ant = info['salida_carril'], info['choque']
+            contador.actualizar(time.time(), info['v_cmd'], info['visible'],
+                                info['choque'])
 
         t_total += time.time() - t0
         recompensas.append(total)
@@ -317,21 +387,38 @@ def resumen(env, politica, episodios, titulo):
             desenlace = 'parada operativa'
         else:
             desenlace = 'tiempo agotado'
+        salidas_ep.append(n_salidas)
+        contactos_ep.append(n_contactos)
+        paradas_ep.append(contador.paradas)
+        superadas_ep.append(contador.superadas)
+        guardar_recorrido({
+            'fecha': time.strftime('%Y-%m-%d %H:%M:%S'), 'entorno': entorno,
+            'configuracion': configuracion, 'titulo': titulo,
+            'recorrido': ep + 1, 'pasos': pasos,
+            'duracion_s': round(time.time() - t0, 1), 'desenlace': desenlace,
+            'sin_intervencion': int(desenlace == 'tiempo agotado'),
+            'salidas_carril': n_salidas,
+            'pct_pasos_fuera_carril': round(frac_fuera[-1], 1),
+            'contactos': n_contactos, 'paradas_guia': contador.paradas,
+            'paradas_superadas': contador.superadas,
+            'recompensa': round(total, 2)})
 
         print('episodio {:2d}   pasos {:3d}   recompensa {:8.2f}   '
-              've la pelota {:5.1f} %   en banda {:5.1f} % separación media {:8.2f} '
+              've al guia {:5.1f} %   en banda {:5.1f} % separación media {:8.2f} '
               'en ángulo {:5.1f} % ángulo medio {:8.2f} carril valido {:5.1f} % '
-              'fuera de carril {:5.1f} %    {}'
+              'fuera de carril {:5.1f} %   salidas {}   contactos {}   '
+              'paradas superadas {}/{}    {}'
               .format(ep + 1, pasos, total, frac_visible[-1],
                       frac_banda[-1], sep[-1], frac_grad[-1], grad[-1],
-                      frac_carril[-1], frac_fuera[-1], desenlace))
+                      frac_carril[-1], frac_fuera[-1], n_salidas, n_contactos,
+                      contador.superadas, contador.paradas, desenlace))
 
     completos = episodios - choques - perdidos - paradas
     print('\nrecompensa media   {:.2f}  (desviacion {:.2f})'
           .format(float(np.mean(recompensas)), float(np.std(recompensas))))
     print('longitud media     {:.1f} pasos'.format(float(np.mean(longitudes))))
     print('duracion del paso  {:.2f} s'.format(t_total / sum(longitudes)))
-    print('ve la pelota       {:.1f} % de los pasos'
+    print('ve al guia         {:.1f} % de los pasos'
           .format(float(np.mean(frac_visible))))
     print('en banda           {:.1f} % de los pasos'
           .format(float(np.mean(frac_banda))))
@@ -349,6 +436,13 @@ def resumen(env, politica, episodios, titulo):
     print('choques            {}/{}'.format(choques, episodios))
     print('guia perdido       {}/{}'.format(perdidos, episodios))
     print('paradas operativas {}/{}'.format(paradas, episodios))
+    print('\nMetricas de la P3 (por recorrido; tambien en {}/recorridos.csv)'
+          .format(RUTA_LOGS))
+    print('sin intervencion   {}/{}'.format(completos, episodios))
+    print('salidas de carril  {:.2f} por recorrido'.format(float(np.mean(salidas_ep))))
+    print('contactos          {:.2f} por recorrido'.format(float(np.mean(contactos_ep))))
+    print('paradas superadas  {}/{} (estimadas)'.format(sum(superadas_ep),
+                                                      sum(paradas_ep)))
 
 
 # =====================================================================
@@ -360,7 +454,8 @@ def crear_env(args):
         args.perfil,
         pasos_max=args.pasos_max,
         usar_simulador=args.perfil['usar_simulador'] and not args.sin_simulador,
-        verbose=args.detalle)
+        verbose=args.detalle,
+        vista=args.vista)
 
 
 def main():
@@ -369,7 +464,7 @@ def main():
 
     modo = p.add_mutually_exclusive_group(required=True)
     modo.add_argument('--calibrar', action='store_true',
-                      help='imprime las lecturas del blob y los infrarrojos')
+                      help='imprime la deteccion del guia, los IR y el carril')
     modo.add_argument('--comprobar', action='store_true',
                       help='verifica la interfaz del entorno')
     modo.add_argument('--aleatorio', action='store_true',
@@ -409,14 +504,19 @@ def main():
                    help='configuracion del guia (C1-C4), va a los registros')
     p.add_argument('--capturas', default=None,
                    help='con --calibrar: carpeta donde guardar la deteccion')
+    p.add_argument('--ver', nargs='?', type=int, const=8080, default=None,
+                   metavar='PUERTO',
+                   help='ver en directo la camara con el carril y el guia '
+                        '(ventana o http://localhost:PUERTO, 8080 por defecto)')
 
     args = p.parse_args()
     args.perfil = cargar_perfil(args.perfil)
     args.modelo = args.modelo or args.perfil['politica']['modelo']
     args.config = args.config or args.perfil['politica']['config_neat']
+    args.vista = Vista(args.ver) if args.ver else None
 
     if args.calibrar:
-        calibrar(args.perfil, args.capturas)
+        calibrar(args.perfil, args.capturas, args.vista)
     elif args.comprobar:
         modo_comprobar(args)
     elif args.aleatorio:

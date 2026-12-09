@@ -1,5 +1,5 @@
 {
-  "_unidades": "Unidad en el sufijo de cada clave: _s segundos, _hz hercios, _px pixeles de la imagen redimensionada a resolucion_px, _grados, _rad radianes, _m_s m/s, _rad_s rad/s, _frac fraccion del alto de la imagen [0-1]. Sin sufijo: adimensional.",
+  "_unidades": "Unidad en el sufijo de cada clave: _s segundos, _hz hercios, _px pixeles de la imagen redimensionada a resolucion_px, _grados, _rad radianes, _m_s m/s, _rad_s rad/s, _frac fraccion de la imagen [0-1] (roi_y_frac del alto, ancho_ref_frac del ancho). Sin sufijo: adimensional.",
   "usar_simulador": true,
   "camara": {
     "topic": "/robobo/robot_0/smartphone/camera/image_raw",
@@ -32,6 +32,15 @@
     "angulo_max_rad": 0.8,
     "umbral_salida": 1.0
   },
+  "guia": {
+    "topic": "/robobo/robot_0/smartphone/detected_object",
+    "confianza_min": 0.5,
+    "etiquetas": [],
+    "ancho_imagen_px": 0,
+    "alto_imagen_px": 0,
+    "ancho_ref_frac": 0.5,
+    "edad_max_s": 0.5
+  },
   "politica": {
     "v_max_m_s": 0.1,
     "w_max_rad_s": 0.3,
@@ -43,5 +52,6 @@
   "seguridad": {
     "periodo_control_s": 0.15,
     "tiempo_max_sin_carril_s": 2.0
-  }
+  },
+  "_guia": "guia: confianza_min (0.5-1, como readDetectedObject); etiquetas = clases aceptadas ([] = todas); ancho/alto_imagen_px = resolucion en la que vienen x, y, width, height del detector (0 = la de camera/image_raw); ancho_ref_frac = ancho de la caja / ancho de la imagen con el guia a 0.20 m (tam = 0.6 ahi, como en ReSim); edad_max_s = deteccion mas vieja: guia no visible."
 }
