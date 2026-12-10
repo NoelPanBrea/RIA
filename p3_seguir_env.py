@@ -440,6 +440,7 @@ class RoboboSeguirEnv(gym.Env):
         # carril: la ultima imagen (si es mas vieja que edad_max_s la
         # validez es 0)
         frame = imagen_bgr(self._img) if self._img is not None else None
+        # frame = cv2.flip(frame, 1)
         self._carril = self.detector.procesar(frame, ahora - self._t_img)
         self._sin_carril = self.mem_carril.actualizar(ahora, self._carril)
         if self.vista is not None and frame is not None:
