@@ -35,13 +35,13 @@ class DetectorRobot:
         self.ancho, self.alto = cfg_camara['resolucion_px']
         self.edad_max = cfg_camara['edad_max_s']
         # zona de busqueda (fracciones de la imagen)
-        bx0, bx1 = (0, 1)#cfg_robot.get('busqueda_x_frac', (0.1, 0.9)) 
+        bx0, bx1 = (0.25, 0.75)#cfg_robot.get('busqueda_x_frac', (0.1, 0.9)) 
         by0, by1 = (0, 1)#cfg_robot.get('busqueda_y_frac', (0.0, 0.95))
         self.x0, self.x1 = int(bx0 * self.ancho), int(bx1 * self.ancho)
         self.y0, self.y1 = int(by0 * self.alto), int(by1 * self.alto)
         self.k_linea = cfg_robot.get('kernel_linea_px', 9)    # > ancho de linea
         self.k_union = cfg_robot.get('kernel_union_px', 15)   # une cuerpo y movil
-        self.area_min = cfg_robot.get('area_min_frac', 0.02) * self.ancho * self.alto
+        self.area_min = cfg_robot.get('area_min_frac', 0.002) * self.ancho * self.alto
         self.reiniciar()
 
     def reiniciar(self):
@@ -52,7 +52,9 @@ class DetectorRobot:
         gris = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         _, m = cv2.threshold(gris, self.cfg['umbral_gris'], 255,
                              cv2.THRESH_BINARY)
-        return img, m
+        zona = np.zeros_like(m)
+        zona[self.y0:self.y1, self.x0:self.x1] = m[self.y0:self.y1, self.x0:self.x1]
+        return img, zona
 
     def procesar(self, frame, edad=0.0):
         res = {'valido': False, 'validez': 0.0, 'x': 0.0, 'tam': 0.0, 'caja': None,
@@ -61,7 +63,7 @@ class DetectorRobot:
             return res
         _, m = self.mascara(frame)
         n, _, stats, cent = cv2.connectedComponentsWithStats(m, connectivity=8)
-        ref = self.ultimo_x if self.ultimo_x is not None else self.ancho / 2
+        ref = self.ancho / 2
         mejor, mejor_score = None, 0.0
         for i in range(1, n):
             x, y, w, h, area = stats[i]

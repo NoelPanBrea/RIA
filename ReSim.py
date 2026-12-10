@@ -53,7 +53,7 @@ IR_ANGULOS = [math.radians(a) for a in (-60, -30, 0, 30, 60)]
 IR_ALCANCE_PX = 25.0
 
 # Ruido de percepción
-RUIDO_X = 0.1
+RUIDO_X = 0.3
 RUIDO_TAM = 0.03
 
 # Parámetros del Guía
@@ -554,11 +554,14 @@ class SimSeguir:
 
         r = self._recompensa(visible, self._x_ult, self._tam_ult, a1, choque, perdido)
         c = self.carril
-        salida = c['valido'] and abs(c['desp_crudo']) > self.umbral_salida
+        salida = (abs(c['desp_crudo']) > self.umbral_salida
+                  and (c['valido'] or not self.vision))
         parada = self._sin_carril > self.t_max_sin_carril
         r += recompensa_carril(c, salida, parada)
+
+        terminated = bool(choque or perdido or parada
+                          or salida)
         
-        terminated = bool(choque or perdido or parada)
         truncated = bool(self.pasos >= self.pasos_max)
         self.info = {'visible': visible, 'en_banda': en_banda,
                      'x': self._x_ult, 'tam': self._tam_ult,
@@ -675,7 +678,6 @@ def jugar_episodio(sim, net, seed, visor=None, texto=''):
         if term or trunc:
             return total, info
 
-
 def cargar_config(ruta):
     if not os.path.exists(ruta):
         with open(ruta, 'w') as f:
@@ -756,7 +758,9 @@ def modo_ver(args, pista):
             break
         fin = 'choque' if info['choque'] else \
             ('guía perdido' if info['perdido'] else
-             ('parada operativa' if info['parada_operativa'] else 'tiempo agotado'))
+             ('salida del carril' if info['salida_carril'] else
+              ('parada operativa' if info['parada_operativa'] else
+               'tiempo agotado')))
         print(f'episodio {seed:3d}  recompensa {total:8.2f}  {fin}')
 
 
@@ -779,7 +783,10 @@ def modo_manual(args, pista):
         if any(e.type == pygame.KEYDOWN and e.key == pygame.K_v for e in visor.eventos):
             sim.vision = not sim.vision
         if term:
-            fin_razon = 'choque' if info['choque'] else ('guía perdido' if info['perdido'] else 'parada operativa')
+            fin_razon = ('choque' if info['choque'] else
+                         'guía perdido' if info['perdido'] else
+                         'salida del carril' if info['salida_carril'] else
+                         'parada operativa')
             print('Fin:', fin_razon)
             sim.reset(seed=sim.pasos)
 

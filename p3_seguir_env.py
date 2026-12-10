@@ -96,7 +96,7 @@ T_MUY_LEJOS = T_LEJOS * 0.45 / 0.90   # equivale a 0.90 m
 T_MUY_CERCA = T_CERCA * math.sqrt(SIZE_MUY_CERCA / SIZE_CERCA)
 
 ESPERA_MAX_S = 3.0
-T_PERDIDO_S = 3.0    # segundos sin ver al guia para darlo por perdido
+T_PERDIDO_S = 30.0    # segundos sin ver al guia para darlo por perdido
 
 # pesos de la recompensa
 CASTIGO_LEJOS = 0.5
@@ -251,6 +251,7 @@ class RoboboSeguirEnv(gym.Env):
         # el modulo sim solo se usa para reiniciar y guardar la pose
         self.cli_reset = None
         self._pose = None
+        self.usar_simulador = usar_simulador
         if usar_simulador:
             self.cli_reset = self.nodo.create_client(
                 ResetSimulation, NS_SIM + '/reset_simulation')
@@ -379,7 +380,7 @@ class RoboboSeguirEnv(gym.Env):
 
     def _observacion(self, visible, sin_ver, prox):
         return np.array([
-            -self._x_ult,
+            self._x_ult if self.usar_simulador else -self._x_ult,
             self._tam_ult,
             1.0 if visible else 0.0,
             min(sin_ver / T_PERDIDO_S, 1.0),

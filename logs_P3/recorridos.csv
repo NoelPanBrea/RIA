@@ -90,3 +90,98 @@ fecha,entorno,configuracion,titulo,recorrido,pasos,duracion_s,desenlace,sin_inte
 2026-12-10 19:45:14,real,C4,GENOMA NEAT (mejor_genoma2.pkl),1,184,35.5,guia perdido,0,4,9.2,0,2,2,195.13
 2026-12-10 19:45:52,real,C4,GENOMA NEAT (mejor_genoma2.pkl),2,81,15.8,guia perdido,0,2,7.4,0,0,0,-6.55
 2026-12-10 19:46:06,real,C4,GENOMA NEAT (mejor_genoma2.pkl),3,48,9.5,choque,0,4,64.6,1,0,0,-54.47
+2026-12-10 22:02:02,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),1,23,4.1,choque,0,2,17.4,1,0,0,-8.57
+2026-12-10 22:02:19,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),2,60,10.3,guia perdido,0,2,8.3,0,0,0,-10.26
+2026-12-10 22:02:32,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),3,33,5.8,choque,0,2,6.1,1,0,0,-1.69
+2026-12-10 22:02:44,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),4,28,4.9,choque,0,3,21.4,1,0,0,-14.11
+2026-12-10 22:03:01,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),1,22,3.9,choque,0,1,4.5,1,0,0,0.27
+2026-12-10 22:03:45,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),1,67,11.4,choque,0,0,0.0,1,0,0,122.93
+2026-12-10 22:04:10,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),2,106,17.9,guia perdido,0,3,9.4,0,0,0,167.26
+2026-12-10 22:04:37,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),3,119,20.2,guia perdido,0,2,5.0,0,0,0,242.41
+2026-12-10 22:05:00,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),4,93,15.8,guia perdido,0,2,4.3,0,0,0,185.14
+2026-12-10 22:05:30,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),5,131,22.6,guia perdido,0,2,2.3,0,0,0,258.49
+2026-12-10 22:05:59,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),1,84,15.4,guia perdido,0,2,3.6,0,0,0,166.37
+2026-12-10 22:06:17,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),2,66,11.7,choque,0,0,0.0,1,0,0,133.39
+2026-12-10 22:06:45,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),3,112,20.9,guia perdido,0,0,0.0,0,0,0,247.98
+2026-12-10 22:07:09,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),4,94,17.0,guia perdido,0,1,1.1,0,0,0,166.51
+2026-12-10 22:07:22,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),5,27,5.1,guia perdido,0,3,29.6,0,0,0,-25.83
+2026-12-10 22:07:50,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),1,97,17.8,guia perdido,0,2,11.3,0,0,0,163.03
+2026-12-10 22:08:09,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),2,63,11.6,choque,0,0,0.0,1,0,0,136.76
+2026-12-10 22:08:28,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),3,63,11.8,choque,0,0,0.0,1,0,0,130.6
+2026-12-10 22:08:46,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),4,64,11.9,choque,0,0,0.0,1,0,0,134.28
+2026-12-10 22:09:05,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),5,62,11.7,choque,0,0,0.0,1,0,0,124.18
+2026-12-10 22:09:35,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),1,62,11.2,choque,0,0,0.0,1,0,0,112.68
+2026-12-10 22:09:58,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),2,87,16.0,guia perdido,0,1,2.3,0,0,0,174.46
+2026-12-10 22:10:17,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),3,63,11.8,choque,0,0,0.0,1,0,0,132.62
+2026-12-10 22:10:44,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),4,109,20.2,guia perdido,0,2,8.3,0,0,0,197.55
+2026-12-10 22:11:03,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),5,63,11.5,choque,0,0,0.0,1,0,0,122.94
+2026-12-10 22:13:24,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),1,99,18.6,guia perdido,0,2,6.1,0,0,0,183.21
+2026-12-10 22:13:43,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),2,62,11.8,choque,0,0,0.0,1,0,0,132.29
+2026-12-10 22:14:10,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),3,108,20.0,guia perdido,0,3,8.3,0,1,0,183.72
+2026-12-10 22:14:36,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),4,102,18.9,guia perdido,0,3,9.8,0,0,0,175.72
+2026-12-10 22:15:03,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),5,107,19.7,guia perdido,0,2,11.2,0,0,0,181.55
+2026-12-10 22:15:41,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),1,115,21.7,guia perdido,0,0,0.0,0,1,0,205.85
+2026-12-10 22:15:51,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),2,16,3.4,guia perdido,0,0,0.0,0,0,0,-10.66
+2026-12-10 22:16:02,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),3,16,3.3,guia perdido,0,0,0.0,0,0,0,-10.66
+2026-12-10 22:16:12,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),4,15,3.3,guia perdido,0,0,0.0,0,0,0,-10.62
+2026-12-10 22:16:23,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),5,16,3.2,guia perdido,0,0,0.0,0,0,0,-10.66
+2026-12-10 22:30:10,sim,C4,GENOMA NEAT (test.pkl),1,16,3.1,guia perdido,0,0,0.0,0,0,0,-6.26
+2026-12-10 22:30:21,sim,C4,GENOMA NEAT (test.pkl),2,16,3.3,guia perdido,0,0,0.0,0,0,0,-6.26
+2026-12-10 22:30:31,sim,C4,GENOMA NEAT (test.pkl),3,17,3.2,guia perdido,0,0,0.0,0,0,0,-6.03
+2026-12-10 22:30:54,sim,C4,GENOMA NEAT (test.pkl),1,15,3.0,guia perdido,0,0,0.0,0,0,0,-6.5
+2026-12-10 22:31:31,sim,C4,GENOMA NEAT (mejor_genoma2.pkl),1,15,3.1,guia perdido,0,0,0.0,0,0,0,-6.51
+2026-12-10 22:32:33,sim,C4,GENOMA NEAT (test.pkl),1,85,14.3,guia perdido,0,0,0.0,0,0,0,127.39
+2026-12-10 22:33:01,sim,C4,GENOMA NEAT (test.pkl),2,121,20.5,guia perdido,0,1,4.1,0,0,0,184.62
+2026-12-10 22:37:13,sim,C4,GENOMA NEAT (test.pkl),1,33,5.7,choque,0,0,0.0,1,0,0,54.35
+2026-12-10 22:37:26,sim,C4,GENOMA NEAT (test.pkl),2,38,6.5,choque,0,0,0.0,1,0,0,74.11
+2026-12-10 22:37:56,sim,C4,GENOMA NEAT (test.pkl),3,136,22.9,guia perdido,0,0,0.0,0,0,0,286.24
+2026-12-10 22:38:18,sim,C4,GENOMA NEAT (test.pkl),4,85,14.5,choque,0,0,0.0,1,0,0,207.87
+2026-12-10 22:41:37,sim,C4,GENOMA NEAT (test.pkl),1,79,13.5,guia perdido,0,0,0.0,0,0,0,123.87
+2026-12-10 22:41:51,sim,C4,GENOMA NEAT (test.pkl),2,37,6.4,guia perdido,0,0,0.0,0,0,0,40.91
+2026-12-10 22:42:21,sim,C4,GENOMA NEAT (test.pkl),3,136,22.9,guia perdido,0,0,0.0,0,0,0,180.08
+2026-12-10 22:42:41,sim,C4,GENOMA NEAT (test.pkl),4,77,13.2,guia perdido,0,0,0.0,0,0,0,122.89
+2026-12-10 22:42:54,sim,C4,GENOMA NEAT (test.pkl),5,37,6.4,guia perdido,0,0,0.0,0,0,0,41.55
+2026-12-10 22:43:45,sim,C4,GENOMA NEAT (test.pkl),1,60,11.2,guia perdido,0,0,0.0,0,0,0,85.61
+2026-12-10 22:43:59,sim,C4,GENOMA NEAT (test.pkl),2,39,7.1,guia perdido,0,0,0.0,0,0,0,45.81
+2026-12-10 22:44:16,sim,C4,GENOMA NEAT (test.pkl),3,53,9.9,guia perdido,0,0,0.0,0,0,0,74.99
+2026-12-10 22:44:47,sim,C4,GENOMA NEAT (test.pkl),4,129,24.0,guia perdido,0,0,0.0,0,0,0,188.32
+2026-12-10 22:45:01,sim,C4,GENOMA NEAT (test.pkl),5,34,6.5,guia perdido,0,0,0.0,0,0,0,36.87
+2026-12-10 22:45:20,sim,C4,GENOMA NEAT (test.pkl),1,34,6.3,guia perdido,0,0,0.0,0,0,0,38.28
+2026-12-10 22:45:36,sim,C4,GENOMA NEAT (test.pkl),2,46,8.4,guia perdido,0,0,0.0,0,0,0,56.93
+2026-12-10 22:46:06,sim,C4,GENOMA NEAT (test.pkl),3,128,23.6,guia perdido,0,0,0.0,0,0,0,191.85
+2026-12-10 22:47:57,sim,C4,GENOMA NEAT (test.pkl),1,287,52.3,choque,0,0,0.0,1,0,0,258.4
+2026-12-10 22:48:51,sim,C4,GENOMA NEAT (test.pkl),2,249,46.3,choque,0,0,0.0,1,0,0,213.43
+2026-12-10 22:49:46,sim,C4,GENOMA NEAT (test.pkl),3,269,48.7,choque,0,0,0.0,1,1,1,251.94
+2026-12-10 22:51:02,sim,C4,GENOMA NEAT (test.pkl),4,372,68.3,choque,0,0,0.0,1,0,0,286.07
+2026-12-10 22:52:00,sim,C4,GENOMA NEAT (test.pkl),5,272,51.2,choque,0,0,0.0,1,2,2,204.18
+2026-12-10 22:59:25,sim,C4,GENOMA NEAT (test.pkl),1,277,51.9,choque,0,0,0.0,1,0,0,263.65
+2026-12-10 23:00:17,sim,C4,GENOMA NEAT (test.pkl),2,239,45.0,choque,0,0,0.0,1,0,0,284.04
+2026-12-10 23:01:33,sim,C4,GENOMA NEAT (test.pkl),1,268,50.7,choque,0,0,0.0,1,1,1,216.81
+2026-12-10 23:03:25,sim,C4,GENOMA NEAT (test.pkl),1,307,53.2,choque,0,0,0.0,1,1,1,283.56
+2026-12-10 23:04:23,sim,C4,GENOMA NEAT (test.pkl),2,297,50.2,choque,0,0,0.0,1,0,0,220.36
+2026-12-10 23:06:11,sim,C4,GENOMA NEAT (test.pkl),1,253,43.3,parada operativa,0,0,0.0,0,1,1,334.24
+2026-12-10 23:07:13,sim,C4,GENOMA NEAT (test.pkl),2,297,54.8,choque,0,0,0.0,1,1,1,243.98
+2026-12-10 23:08:13,sim,C4,GENOMA NEAT (test.pkl),3,287,52.8,choque,0,0,0.0,1,1,1,276.5
+2026-12-10 23:11:46,sim,C4,GENOMA NEAT (test.pkl),1,298,54.5,choque,0,0,0.0,1,0,0,290.11
+2026-12-10 23:12:40,sim,C4,GENOMA NEAT (test.pkl),2,256,47.9,choque,0,0,0.0,1,2,2,336.76
+2026-12-10 23:13:50,sim,C4,GENOMA NEAT (test.pkl),1,306,56.7,choque,0,0,0.0,1,0,0,357.7
+2026-12-10 23:14:51,sim,C4,GENOMA NEAT (test.pkl),2,286,53.9,choque,0,0,0.0,1,0,0,376.66
+2026-12-10 23:15:40,sim,C4,GENOMA NEAT (test.pkl),3,223,41.4,choque,0,0,0.0,1,0,0,231.51
+2026-12-10 23:16:58,sim,C4,GENOMA NEAT (test.pkl),1,247,46.5,choque,0,0,0.0,1,0,0,247.11
+2026-12-10 23:18:38,sim,C4,GENOMA NEAT (test.pkl),1,210,39.2,parada operativa,0,0,0.0,0,0,0,247.72
+2026-12-10 23:19:20,sim,C4,GENOMA NEAT (test.pkl),2,185,34.3,parada operativa,0,0,0.0,0,0,0,150.96
+2026-12-10 23:20:00,sim,C4,GENOMA NEAT (test.pkl),3,180,33.1,choque,0,1,0.6,1,0,0,127.76
+2026-12-10 23:20:55,sim,C4,GENOMA NEAT (test.pkl),4,272,48.2,choque,0,0,0.0,1,1,1,236.77
+2026-12-10 23:21:39,sim,C4,GENOMA NEAT (test.pkl),5,222,37.3,choque,0,0,0.0,1,0,0,180.09
+2026-12-10 23:30:19,sim,C4,GENOMA NEAT (test.pkl),1,221,37.1,parada operativa,0,0,0.0,0,0,0,217.83
+2026-12-10 23:31:21,sim,C4,GENOMA NEAT (test.pkl),2,320,54.3,choque,0,0,0.0,1,0,0,389.06
+2026-12-10 23:32:17,sim,C4,GENOMA NEAT (test.pkl),3,265,48.8,choque,0,0,0.0,1,0,0,304.78
+2026-12-10 23:33:20,sim,C4,GENOMA NEAT (test.pkl),4,306,56.7,choque,0,0,0.0,1,0,0,357.21
+2026-12-10 23:34:49,sim,C4,GENOMA NEAT (test.pkl),1,276,51.2,choque,0,0,0.0,1,0,0,227.12
+2026-12-10 23:35:48,sim,C4,GENOMA NEAT (test.pkl),2,284,52.2,choque,0,0,0.0,1,0,0,279.94
+2026-12-10 23:36:36,sim,C4,GENOMA NEAT (test.pkl),3,218,40.6,choque,0,0,0.0,1,1,1,275.36
+2026-12-10 23:37:22,sim,C4,GENOMA NEAT (test.pkl),4,211,39.0,parada operativa,0,0,0.0,0,0,0,169.29
+2026-12-10 23:38:12,sim,C4,GENOMA NEAT (test.pkl),5,231,43.1,choque,0,0,0.0,1,1,1,287.86
+2026-12-10 23:51:14,sim,C4,GENOMA NEAT (test.pkl),1,117,21.6,choque,0,1,6.8,1,0,0,62.66
+2026-12-10 23:52:37,sim,C4,GENOMA NEAT (test.pkl),2,400,75.9,tiempo agotado,1,10,9.8,0,0,0,84.34
+2026-12-10 23:53:25,sim,C4,GENOMA NEAT (test.pkl),3,212,41.2,parada operativa,0,5,12.7,0,0,0,40.4
