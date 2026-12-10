@@ -26,6 +26,7 @@ from camara_virtual import CamaraVirtual
 from percepcion_carril import DetectorCarril, dibujar
 from p3_comun import MemoriaCarril, recompensa_carril, cargar_perfil
 from p3_resimreporter import RegistroGeneracion, CONTADOR
+from percepcion_guia import DetectorGuia
 
 # =====================================================================
 # Constantes y Rutas
@@ -55,6 +56,7 @@ IR_ALCANCE_PX = 25.0
 # Ruido de percepción
 RUIDO_X = 0.1
 RUIDO_TAM = 0.03
+PROB_FALLO_DET = 0.02     # el detector falla a veces (solo con ruido)
 
 # Parámetros del Guía
 V_GUIA_MIN = 0.06   # m/s
@@ -375,6 +377,18 @@ class SimSeguir:
         self.camara = CamaraVirtual(pista.textura, PX_POR_M * ESCALA_TEX, w, h,
                                     2 * FOV_MEDIO, INCLINACION_CAMARA,
                                     ALTURA_CAMARA_M, COLOR_FUERA)
+        self.camara.cargar_guia('Fotos_Robobo/recto.png', ancho_m=0.14)  
+
+        self.det_guia = DetectorGuia(perfil.get('guia'), perfil['camara'])
+        self.caja_px = None
+        # referencia de tamano: anchura detectada con el guia a 20 cm
+        img = self.camara.renderizar(0.0, 0.0, 0.0, guia=(0.20, 0.0))
+        d = self.det_guia.detectar(img)
+        if d is None:
+            raise RuntimeError('El detector no ve al guia a 20 cm: revisa '
+                               'umbral_gris (>195) y ancho_min_px del perfil.')
+        self.w_ref = d['w']
+
         self.detector = DetectorCarril(c, perfil['camara'])
         
         y0, y1 = c['roi_y_frac']
@@ -408,18 +422,7 @@ class SimSeguir:
         visible, sin_ver, prox = self._percibir()
         return self._observacion(visible, sin_ver, prox)
 
-    def _camara(self):
-        bx, by = self.guia.bola
-        dx, dy = bx - self.x, by - self.y
-        d = max(math.hypot(dx, dy) / PX_POR_M, 0.01)
-        ang = angulo_envuelto(math.atan2(dy, dx) - self.theta)
-        visible = abs(ang) < FOV_MEDIO and d < DIST_MAX_VISION
-        x_norm = ang / FOV_MEDIO
-        tam = T_CERCA * 0.20 / d
-        if self.ruido:
-            x_norm += self.rng.gauss(0, RUIDO_X)
-            tam *= 1.0 + self.rng.gauss(0, RUIDO_TAM)
-        return visible, clip(x_norm, -1.0, 1.0), min(max(tam, 0.0), 1.0)
+
 
     def _proximidad_ir(self):
         gx, gy = self.guia.pos
@@ -480,20 +483,35 @@ class SimSeguir:
         return res
 
     def imagen_camara(self):
-        tex = self.pista.textura.copy()
-        gx, gy = self.guia.pos
-        cv2.circle(tex, (int(gx * ESCALA_TEX), int(gy * ESCALA_TEX)),
-                   int(RADIO_ROBOT * ESCALA_TEX), (215, 215, 215), -1)
-        return self.camara.renderizar(self.x / PX_POR_M, self.y / PX_POR_M,
-                                      self.theta, tex)
+        bx, by = self.guia.bola
+        return self.camara.renderizar(
+            self.x / PX_POR_M, self.y / PX_POR_M, self.theta,
+            guia=(bx / PX_POR_M, by / PX_POR_M))
+
+    def _deteccion(self, det):
+        """Detector de umbral -> (visible, x_norm, tam), como el blob de antes."""
+        self.caja_px = det['caja'] if det else None
+        if det is None:
+            return False, 0.0, 0.0
+        if self.ruido and self.rng.random() < PROB_FALLO_DET:
+            return False, 0.0, 0.0
+        cw = self.camara.ancho
+        x_norm = (det['cx'] - cw / 2) / (cw / 2)
+        tam = T_CERCA * det['w'] / self.w_ref
+        if self.ruido:
+            x_norm += self.rng.gauss(0, RUIDO_X)
+            tam *= 1.0 + self.rng.gauss(0, RUIDO_TAM)
+        return True, clip(x_norm, -1.0, 1.0), min(max(tam, 0.0), 1.0)
 
     def _percibir(self):
-        visible, x, tam = self._camara()
+        img = self.imagen_camara()                 # una sola vez por paso
+        visible, x, tam = self._deteccion(self.det_guia.detectar(img))
         if visible:
             self._x_ult, self._tam_ult = x, tam
             self.t_visto = self.t
         if self.vision:
-            self.carril = self.detector.procesar(self.imagen_camara())
+            # el guia detectado se excluye de la mascara del carril
+            self.carril = self.detector.procesar(img, 0.0)
         else:
             self.carril = self._carril()
         self._sin_carril = self.mem_carril.actualizar(self.t, self.carril)
@@ -630,7 +648,10 @@ class Visor:
         
         if self.camara:
             img = sim.imagen_camara()
-            dep = dibujar(sim.detector, img, sim.detector.procesar(img))
+            res = sim.carril if sim.vision else \
+                sim.detector.procesar(img, 0.0)
+            guia = (*sim.caja_px, 'robobo') if sim.caja_px else None
+            dep = dibujar(sim.detector, img, res, guia=guia)
             
             # 1. Dividir la imagen ancha en dos partes iguales de forma segura
             h_dep, w_dep = dep.shape[:2]

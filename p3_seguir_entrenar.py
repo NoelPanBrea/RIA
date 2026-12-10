@@ -322,8 +322,7 @@ def resumen(env, politica, episodios, titulo):
     print('-' * len(titulo))
 
     for ep in range(episodios):
-        # obs, _ = env.reset()
-        obs, _, _, _, _ = env.step(env.action_space.sample())
+        obs, _ = env.reset()
         total = 0.0
         pasos = 0
         n_visible = 0

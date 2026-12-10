@@ -44,8 +44,56 @@ class CamaraVirtual:
         return (self.ancho / 2 + self.f * derecha / zc,
                 self.alto / 2 + self.f * (self.altura * c - delante * s) / zc)
 
-    def renderizar(self, x_m, y_m, theta, textura=None):
-        """Imagen BGR con la camara en (x_m, y_m) mirando hacia theta."""
+    # ---------- guia como sprite ----------
+    def cargar_guia(self, ruta, ancho_m=0.14, alto_px_max=400):
+        """Carga el PNG (con alfa) del guia, visto desde atras.
+        ancho_m: ancho real entre las ruedas (~14 cm en el Robobo)."""
+        s = cv2.imread(ruta, cv2.IMREAD_UNCHANGED)
+        if s is None:
+            raise FileNotFoundError(f"No se pudo leer el sprite: {ruta}")
+        if s.shape[2] == 3:
+            s = np.dstack([s, np.full(s.shape[:2], 255, np.uint8)])
+        ys, xs = np.where(s[:, :, 3] > 10)             # recortar al contenido
+        s = s[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        if s.shape[0] > alto_px_max:                   # aligerar
+            k = alto_px_max / s.shape[0]
+            s = cv2.resize(s, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        self.sprite = s
+        self.sprite_ancho_m = ancho_m
+
+    sprite = None
+
+    def _dibujar_guia(self, img, x_m, y_m, theta, gx_m, gy_m):
+        """Pega el sprite del guia (en gx_m, gy_m, metros) sobre img."""
+        if self.sprite is None:
+            return
+        ux, uy = math.cos(theta), math.sin(theta)
+        dx, dy = gx_m - x_m, gy_m - y_m
+        delante = dx * ux + dy * uy
+        derecha = -dx * uy + dy * ux
+        zc = delante * math.cos(self.inclinacion) \
+            + self.altura * math.sin(self.inclinacion)
+        if zc < 0.05:                                  # detras de la camara
+            return
+        u, v = self.proyectar(delante, derecha)        # base del guia
+        w = self.sprite_ancho_m * self.f / zc
+        h = w * self.sprite.shape[0] / self.sprite.shape[1]
+        w, h = int(round(w)), int(round(h))
+        if w < 2 or h < 2 or w > 4 * self.ancho:
+            return
+        spr = cv2.resize(self.sprite, (w, h), interpolation=cv2.INTER_AREA)
+        x0, y0 = int(round(u - w / 2)), int(round(v - h))   # base = suelo
+        xa, ya = max(x0, 0), max(y0, 0)
+        xb, yb = min(x0 + w, self.ancho), min(y0 + h, self.alto)
+        if xa >= xb or ya >= yb:
+            return
+        spr = spr[ya - y0:yb - y0, xa - x0:xb - x0]
+        a = spr[:, :, 3:4].astype(np.float32) / 255.0
+        zona = img[ya:yb, xa:xb].astype(np.float32)
+        img[ya:yb, xa:xb] = (spr[:, :, :3] * a + zona * (1 - a)).astype(np.uint8)
+
+    def renderizar(self, x_m, y_m, theta, textura=None, guia=None):
+        """guia = (gx_m, gy_m) posicion del guia en metros, o None."""
         ux, uy = math.cos(theta), math.sin(theta)
         k = self.px_por_m
         mx = (x_m + self.delante * ux - self.derecha * uy) * k
@@ -55,5 +103,7 @@ class CamaraVirtual:
                         cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
                         borderValue=self.color_fuera)
         img[~self.suelo] = self.color_cielo
-        ruido = np.random.normal(0, 4, img.shape)
-        return np.clip(img + ruido, 0, 255).astype(np.uint8)
+        if guia is not None:
+            self._dibujar_guia(img, x_m, y_m, theta, *guia)
+        # ruido = np.random.normal(0, 4, img.shape)
+        return np.clip(img, 0, 255).astype(np.uint8)
