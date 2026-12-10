@@ -47,7 +47,7 @@ import numpy as np
 from p3_seguir_env import RoboboSeguirEnv, calibrar
 from p3_modelwrapper import RegistroPasos
 from p3_comun import cargar_perfil, N_OBS
-from percepcion_carril import Vista
+from detector_robot import Vista
 
 RUTA_PERFIL = 'perfiles/perfil_sim.json'
 RUTA_LOGS = 'logs_P3'
@@ -322,8 +322,7 @@ def resumen(env, politica, episodios, titulo):
     print('-' * len(titulo))
 
     for ep in range(episodios):
-        # obs, _ = env.reset()
-        obs, _, _, _, _ = env.step(env.action_space.sample())
+        obs, _ = env.reset()
         total = 0.0
         pasos = 0
         n_visible = 0

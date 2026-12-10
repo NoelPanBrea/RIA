@@ -7,6 +7,8 @@ python p2_seguir_entrenar.py --aleatorio --episodios 5
 python p2_seguir_entrenar.py --entrenar --algoritmo sac --pasos 10000
 python p2_seguir_entrenar.py --evaluar --episodios 5
 
+python p3_seguir_entrenar.py --evaluar --episodios 5 --ver --modelo mejor_genoma2.pkl --sin-simulador
+
 ### Cargar el contenedor desde (cmd):
 cd ..\..\..
 powershell -ExecutionPolicy Bypass -File start.ps1

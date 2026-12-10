@@ -2,11 +2,14 @@
 """
 Practica 1 - Entorno de Gymnasium para seguir al robot guia.
 
-P3: el seguidor detecta al propio guia, sin pelota verde, con el topic
-detected_object (readDetectedObject) y tiene que mantenerlo centrado y a
-buena distancia. Ademas detecta el carril en camera/image_raw
-(percepcion_carril.py). La camara, el carril, el guia, v/w y la seguridad
-se leen del perfil (perfiles/perfil_sim.json o perfil_real.json).
+P3: el seguidor detecta al guia con vision (detector_robot.DetectorRobot,
+sobre la imagen de camera/image_raw, sin pelota verde ni detected_object) y
+tiene que mantenerlo centrado y a buena distancia. Ademas detecta el carril
+en la misma imagen (percepcion_carril.py). La camara, el carril, el guia,
+v/w y la seguridad se leen del perfil (perfiles/perfil_sim.json o
+perfil_real.json). Parametros opcionales del detector del guia en la seccion
+"robot" del perfil (umbral_gris, umbral_oscuro, validez_min, kernel_linea_px,
+kernel_union_px, area_min_frac, busqueda_x_frac, busqueda_y_frac).
 
 La caja del guia se redescribe igual que el blob de la P1 y la P2 (asi
 sirve lo aprendido en ReSim): x de -1 a 1 y tamano de 0 a 1, con el
@@ -36,14 +39,14 @@ from rclpy.node import Node
 from std_msgs.msg import Int32MultiArray
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Image
-from rosidl_runtime_py.utilities import get_message, get_service
 
 # Interfaces propias del puente. El módulo sim las usa para hablar con
 # el simulador; no existen cuando se trabaja con el robot real.
 from robobo_ros2_interfaces.msg import RobotLocation
 from robobo_ros2_interfaces.srv import ResetSimulation
 
-from percepcion_carril import DetectorCarril, dibujar
+from percepcion_carril import DetectorCarril
+from detector_robot import DetectorRobot, dibujar
 from p3_comun import (MemoriaCarril, recompensa_carril, N_OBS, OBS_BAJO,
                       OBS_ALTO)
 
@@ -106,45 +109,12 @@ R_CHOQUE = 10.0
 R_PERDIDO = 10.0
 
 
-def lista_mensaje(msg):
-    # cojo el primer campo del mensaje que sea una lista
-    for nombre, tipo in msg.get_fields_and_field_types().items():
-        if tipo.startswith('sequence') or tipo.endswith(']'):
-            return getattr(msg, nombre)
-    return []
-
-
-def _campo(o, *nombres):
-    for n in nombres:
-        if hasattr(o, n):
-            return getattr(o, n)
-    return None
-
-
-def leer_detecciones(msg):
-    """Lista de (x, y, ancho, alto, etiqueta, confianza) del mensaje de
-    detected_object. Como en robobopy (DetectedObject), x e y son el centro
-    de la caja en pixeles y ancho y alto su tamano en pixeles."""
-    res = []
-    for o in (lista_mensaje(msg) or [msg]):
-        x, y = _campo(o, 'x', 'posx', 'cx'), _campo(o, 'y', 'posy', 'cy')
-        w, h = _campo(o, 'width', 'w', 'ancho'), _campo(o, 'height', 'h', 'alto')
-        if None in (x, y, w, h) or w <= 0:
-            continue
-        res.append((float(x), float(y), float(w), float(h),
-                    str(_campo(o, 'label', 'etiqueta', 'name') or ''),
-                    float(_campo(o, 'confidence', 'confianza', 'score') or 1.0)))
-    return res
-
-
-def deteccion_guia(detecciones, cfg_guia):
-    """La deteccion del guia: la de mas confianza entre las que superan
-    confianza_min (y tienen una de las etiquetas, si se dan). None si no."""
-    etiquetas = [e.lower() for e in cfg_guia.get('etiquetas', [])]
-    validas = [d for d in detecciones
-               if d[5] >= cfg_guia['confianza_min']
-               and (not etiquetas or d[4].lower() in etiquetas)]
-    return max(validas, key=lambda d: d[5]) if validas else None
+def cfg_detector_guia(perfil):
+    """Configuracion del detector del guia: valores por defecto mas lo que
+    haya en la seccion "robot" del perfil."""
+    cfg = {'umbral_gris': perfil['carril']['umbral_gris'], 'validez_min': 0.5}
+    cfg.update(perfil.get('robot', {}))
+    return cfg
 
 
 def x_normalizada(x, ancho_img):
@@ -164,50 +134,6 @@ def proximidad_ir(ir):
         return 0.0
     return float(max(min(max(ir[i], 0) / IR_SATURACION, 1.0)
                      for i in IR_FRONTALES))
-
-
-def suscribir_detecciones(nodo, topic, callback):
-    """Se suscribe a detected_object. El tipo del mensaje se lee del grafo
-    de ROS (no esta documentado). Si el topic del perfil no existe se busca
-    uno que acabe en detected_object. Devuelve el topic o None."""
-    t0 = time.time()
-    while time.time() - t0 < 3.0:
-        topics = dict(nodo.get_topic_names_and_types())
-        if topic not in topics:
-            topic = next((n for n in topics if n.endswith('detected_object')),
-                         topic)
-        if topic in topics:
-            nodo.create_subscription(get_message(topics[topic][0]), topic,
-                                     callback, 1)
-            return topic
-        rclpy.spin_once(nodo, timeout_sec=0.1)
-    print('AVISO: no existe el topic {}: el guia nunca se vera. Lanzar el '
-          'puente con el modulo de deteccion de objetos.'.format(topic))
-    return None
-
-
-def activar_deteccion_objetos(nodo):
-    """Si el puente tiene un servicio para arrancar el reconocimiento de
-    objetos (startObjectRecognition), lo llama."""
-    for nombre, tipos in nodo.get_service_names_and_types():
-        n = nombre.lower()
-        if nombre.startswith(NS) and 'object' in n and 'start' in n:
-            try:
-                cliente = nodo.create_client(get_service(tipos[0]), nombre)
-                if cliente.wait_for_service(timeout_sec=2.0):
-                    futuro = cliente.call_async(get_service(tipos[0]).Request())
-                    rclpy.spin_until_future_complete(nodo, futuro, timeout_sec=3.0)
-                nodo.destroy_client(cliente)
-            except Exception as e:
-                print('AVISO: no se ha podido llamar a {} ({}).'.format(nombre, e))
-
-
-def caja_en_vista(det, ancho_img, ancho_vista, alto_img, alto_vista, texto):
-    """Caja del guia en pixeles de la imagen redimensionada (para dibujar)."""
-    x, y, w, h = det[:4]
-    fx, fy = ancho_vista / ancho_img, alto_vista / alto_img
-    return ((x - w / 2) * fx, (y - h / 2) * fy, (x + w / 2) * fx,
-            (y + h / 2) * fy, texto)
 
 
 def imagen_bgr(msg):
@@ -247,8 +173,18 @@ def mover_tilt(nodo, angulo):
     except Exception as e:
         print('AVISO: no se ha podido mover el tilt ({}).'.format(e))
 
+
+def caja_guia(res_robot, texto):
+    """Caja del guia en el formato que espera dibujar() (pixeles de la
+    imagen redimensionada), o None si no hay robot valido."""
+    if not res_robot['valido']:
+        return None
+    x0, y0, x1, y1 = res_robot['caja']
+    return (x0, y0, x1, y1, texto)
+
+
 class RoboboSeguirEnv(gym.Env):
-    """Seguir al guia detectado con detected_object.
+    """Seguir al guia detectado por vision.
 
     Observacion (11 valores):
         0  x del guia, de -1 a 1 (si no se ve, la ultima)
@@ -282,6 +218,8 @@ class RoboboSeguirEnv(gym.Env):
         self.umbral_salida = perfil['carril']['umbral_salida']
         self.tilt = perfil['camara']['tilt_grados']
         self.detector = DetectorCarril(perfil['carril'], perfil['camara'])
+        self.detector_guia = DetectorRobot(cfg_detector_guia(perfil),
+                                           perfil['camara'])
         self.cfg_guia = perfil['guia']
         self.vista = vista          # percepcion_carril.Vista o None
         self.mem_carril = MemoriaCarril(self.t_max_sin_carril)
@@ -301,9 +239,7 @@ class RoboboSeguirEnv(gym.Env):
 
         self._n_msgs = 0
         self._n_img = 0
-        self._det = []          # detecciones del ultimo mensaje
-        self._t_det = 0.0
-        self._guia = None       # deteccion usada como guia en este paso
+        self._robot = None      # resultado del detector del guia en este paso
         self._ir = None
         self.nodo.create_subscription(
             Int32MultiArray, NS_BASE + '/ir', self._cb_ir, 1)
@@ -311,7 +247,6 @@ class RoboboSeguirEnv(gym.Env):
         self._t_img = 0.0
         self.topic_img = perfil['camara']['topic']
         self.nodo.create_subscription(Image, self.topic_img, self._cb_img, 1)
-        suscribir_detecciones(self.nodo, self.cfg_guia['topic'], self._cb_det)
 
         # el modulo sim solo se usa para reiniciar y guardar la pose
         self.cli_reset = None
@@ -326,8 +261,6 @@ class RoboboSeguirEnv(gym.Env):
                     '--sin-simulador.'.format(NS_SIM))
             self.nodo.create_subscription(
                 RobotLocation, NS_SIM + '/robot_location', self._cb_pose, 1)
-
-        activar_deteccion_objetos(self.nodo)
 
         self.observation_space = spaces.Box(
             low=np.array(OBS_BAJO, dtype=np.float32),
@@ -352,11 +285,6 @@ class RoboboSeguirEnv(gym.Env):
             print('AVISO: no llegan los IR, no se va a detectar el choque.')
 
     # ---------- ROS ----------
-
-    def _cb_det(self, msg):
-        self._det = leer_detecciones(msg)
-        self._t_det = time.time()
-        self._n_msgs += 1
 
     def _cb_img(self, msg):
         # se guarda el mensaje y la hora de llegada; se decodifica al usarlo
@@ -385,8 +313,7 @@ class RoboboSeguirEnv(gym.Env):
 
     def _esperar_imagen_nueva(self, inicial=False):
         # espera una imagen nueva, asi la observacion es posterior a la
-        # accion (detected_object solo llega cuando hay algo detectado, no
-        # sirve para sincronizar)
+        # accion
         objetivo = self._n_img + 1
         t0 = time.time()
         while self._n_img < objetivo:
@@ -397,7 +324,6 @@ class RoboboSeguirEnv(gym.Env):
                     'lanzado con la camara.'.format(self.topic_img)
                     if inicial else
                     'Han dejado de llegar imagenes en mitad del episodio.')
-
 
     def _publicar_velocidad(self, v, w):
         msg = Twist()
@@ -422,39 +348,38 @@ class RoboboSeguirEnv(gym.Env):
         """Devuelve (visible, segundos sin ver al guia, proximidad IR)."""
         ahora = time.time()
         g = self.cfg_guia
-        ancho_img = g['ancho_imagen_px'] or (
-            self._img.width if self._img is not None
-            else self.detector.ancho)
-        alto_img = g['alto_imagen_px'] or (
-            self._img.height if self._img is not None
-            else self.detector.alto)
-        # guia: deteccion reciente, con confianza suficiente
-        reciente = ahora - self._t_det <= g['edad_max_s']
-        self._guia = deteccion_guia(self._det, g) if reciente else None
-        visible = self._guia is not None
-        if visible:
-            self._x_ult = x_normalizada(self._guia[0], ancho_img)
-            self._tam_ult = tam_normalizado(self._guia[2], ancho_img,
-                                            g['ancho_ref_frac'])
-            self._t_visto = ahora
-        # carril: la ultima imagen (si es mas vieja que edad_max_s la
-        # validez es 0)
+        edad = ahora - self._t_img
         frame = imagen_bgr(self._img) if self._img is not None else None
         # frame = cv2.flip(frame, 1)
-        self._carril = self.detector.procesar(frame, ahora - self._t_img)
+
+        # guia: el robot detectado en la imagen (si la imagen es mas vieja
+        # que edad_max_s no hay deteccion)
+        self._robot = self.detector_guia.procesar(frame, edad)
+        visible = self._robot['valido']
+        if visible:
+            x0, _, x1, _ = self._robot['caja']
+            self._x_ult = self._robot['x']
+            self._tam_ult = tam_normalizado(x1 - x0 + 1,
+                                            self.detector_guia.ancho,
+                                            g['ancho_ref_frac'])
+            self._t_visto = ahora
+
+        # carril: la misma imagen (si es mas vieja que edad_max_s la
+        # validez es 0)
+        self._carril = self.detector.procesar(frame, edad)
         self._sin_carril = self.mem_carril.actualizar(ahora, self._carril)
         if self.vista is not None and frame is not None:
-            caja = None if not visible else caja_en_vista(
-                self._guia, ancho_img, self.detector.ancho, alto_img,
-                self.detector.alto, 'guia {:.2f} x {:+.2f} tam {:.2f}'.format(
-                    self._guia[5], self._x_ult, self._tam_ult))
-            self.vista.mostrar(dibujar(self.detector, frame, self._carril,
+            caja = caja_guia(self._robot,
+                             'guia {:.2f} x {:+.2f} tam {:.2f}'.format(
+                                 self._robot['validez'], self._x_ult,
+                                 self._tam_ult))
+            self.vista.mostrar(dibujar(self.detector_guia, frame, self._robot,
                                        caja, vertical=True))
         return visible, ahora - self._t_visto, proximidad_ir(self._ir)
 
     def _observacion(self, visible, sin_ver, prox):
         return np.array([
-            self._x_ult,
+            -self._x_ult,
             self._tam_ult,
             1.0 if visible else 0.0,
             min(sin_ver / T_PERDIDO_S, 1.0),
@@ -502,7 +427,7 @@ class RoboboSeguirEnv(gym.Env):
             time.sleep(1.0)
         else:
             input('\nColoca el seguidor detras del guia y pulsa Intro... ')
-        
+
         mover_tilt(self.nodo, self.tilt)
         time.sleep(ESPERA_INICIO_S)
 
@@ -523,6 +448,7 @@ class RoboboSeguirEnv(gym.Env):
 
         self._t_visto = time.time()
         self.detector.reiniciar()
+        self.detector_guia.reiniciar()
         self.mem_carril.reiniciar(self._t_visto)
         visible, sin_ver, prox = self._percibir()
         return self._observacion(visible, sin_ver, prox), {}
@@ -568,7 +494,7 @@ class RoboboSeguirEnv(gym.Env):
             'en_banda': en_banda,
             'x': self._x_ult,
             'tam': self._tam_ult,
-            'confianza': self._guia[5] if visible else 0.0,
+            'confianza': self._robot['validez'] if visible else 0.0,
             'proximidad': prox,
             'choque': choque,
             'perdido': perdido,
@@ -611,8 +537,8 @@ class RoboboSeguirEnv(gym.Env):
 def calibrar(perfil, carpeta=None, vista=None):
     """Imprime la deteccion del guia, los IR y el carril para calibrar. Con
     'carpeta' guarda cada segundo la imagen de la camara con la deteccion
-    (para ajustar las secciones carril y guia del perfil); con 'vista' la
-    ensena en directo. Se para con Ctrl-C.
+    (para ajustar las secciones carril, robot y guia del perfil); con 'vista'
+    la ensena en directo. Se para con Ctrl-C.
 
     Para guia.ancho_ref_frac: colocar el guia a 0.20 m (del centro del
     seguidor a la trasera del guia, como en ReSim) y apuntar ancho_frac.
@@ -624,21 +550,14 @@ def calibrar(perfil, carpeta=None, vista=None):
     nodo = Node('p1_seguir_medida')
 
     g = perfil['guia']
-    estado = {'det': [], 't_det': 0.0, 'n_det': 0, 'ir': None, 'img': None,
-              't_img': 0.0, 'n_img': 0, 'crudo': None}
+    estado = {'ir': None, 'img': None, 't_img': 0.0, 'n_img': 0}
     det = DetectorCarril(perfil['carril'], perfil['camara'])
+    det_guia = DetectorRobot(cfg_detector_guia(perfil), perfil['camara'])
 
     def cb_img(m):
         estado.update(img=m, t_img=time.time(), n_img=estado['n_img'] + 1)
 
-    def cb_det(m):
-        if estado['crudo'] is None:
-            estado['crudo'] = m
-        estado.update(det=leer_detecciones(m), t_det=time.time(),
-                      n_det=estado['n_det'] + 1)
-
     nodo.create_subscription(Image, perfil['camara']['topic'], cb_img, 1)
-    suscribir_detecciones(nodo, g['topic'], cb_det)
     nodo.create_subscription(
         Int32MultiArray, NS_BASE + '/ir',
         lambda m: estado.__setitem__('ir', list(m.data)), 1)
@@ -646,16 +565,14 @@ def calibrar(perfil, carpeta=None, vista=None):
         os.makedirs(carpeta, exist_ok=True)
     t_guardado = t0 = time.time()
 
-    activar_deteccion_objetos(nodo)
     mover_tilt(nodo, perfil['camara']['tilt_grados'])
     time.sleep(2.0)
 
-    print('{:>7s} {:>7s} {:>6s} {:>6s} {:>9s} {:>5s} {:>6s} {:>9s} {:>6s} {:>6s}'
-          '   carril'.format('x', 'y', 'ancho', 'alto', 'etiqueta', 'conf',
-                             'x_norm', 'ancho_frac', 'tam', 'ir_max'))
+    print('{:>6s} {:>6s} {:>6s} {:>6s} {:>6s} {:>10s} {:>6s} {:>6s}'
+          '   carril'.format('x0', 'x1', 'x_norm', 'valid', 'tam',
+                             'ancho_frac', 'ir_max', 'val'))
 
     vistas = 0
-    crudo_impreso = False
     t_ultimo = t_linea = time.time()
     try:
         while rclpy.ok():
@@ -669,44 +586,38 @@ def calibrar(perfil, carpeta=None, vista=None):
             vistas = estado['n_img']
             t_ultimo = time.time()
 
-            if not crudo_impreso and estado['crudo'] is not None:
-                # el primer mensaje entero, para ver como viene
-                print('Mensaje de detected_object:', estado['crudo'])
-                crudo_impreso = True
-
             ir = estado['ir']
             ir_max = max(ir[i] for i in IR_FRONTALES) if ir else 0
             m = estado['img']
             frame = imagen_bgr(m) if m else None
-            res = det.procesar(frame, time.time() - estado['t_img'])
+            edad = time.time() - estado['t_img']
+            res = det.procesar(frame, edad)
+            robot = det_guia.procesar(frame, edad)
             carril = 'val {:.2f} d {:+.2f} ang {:+.2f}  ({:.1f} img/s)'.format(
                 res['validez'], res['desp'], res['ang'],
                 estado['n_img'] / (time.time() - t0))
-            ancho_img = g['ancho_imagen_px'] or (m.width if m else det.ancho)
-            alto_img = g['alto_imagen_px'] or (m.height if m else det.alto)
-            reciente = time.time() - estado['t_det'] <= g['edad_max_s']
-            guia = deteccion_guia(estado['det'], g) if reciente else None
             caja = None
             imprimir = time.time() - t_linea >= 0.2     # unas 5 lineas/s
             if imprimir:
                 t_linea = time.time()
-            if guia is None and imprimir:
-                print('{:>66s} {:6d}   {}'.format('(no se ve al guia)',
-                                                  ir_max, carril))
-            elif guia is not None:
-                x, y, w, h, etiqueta, conf = guia
-                xn = x_normalizada(x, ancho_img)
-                tam = tam_normalizado(w, ancho_img, g['ancho_ref_frac'])
+            if not robot['valido']:
                 if imprimir:
-                        print('{:7.1f} {:7.1f} {:6.1f} {:6.1f} {:>9s} {:5.2f} {:+6.2f} '
-                          '{:9.3f} {:6.2f} {:6d}   {}'.format(
-                              x, y, w, h, etiqueta[:9], conf, xn, w / ancho_img,
-                              tam, ir_max, carril))
-                caja = caja_en_vista(guia, ancho_img, det.ancho, alto_img,
-                                     det.alto, 'guia {:.2f} x {:+.2f} tam {:.2f}'
-                                     .format(conf, xn, tam))
+                    print('{:>52s} {:6d}   {}'.format('(no se ve al guia)',
+                                                      ir_max, carril))
+            else:
+                x0, y0, x1, y1 = robot['caja']
+                ancho_frac = (x1 - x0 + 1) / det_guia.ancho
+                tam = tam_normalizado(x1 - x0 + 1, det_guia.ancho,
+                                      g['ancho_ref_frac'])
+                if imprimir:
+                    print('{:6d} {:6d} {:+6.2f} {:6.2f} {:6.2f} {:10.3f} '
+                          '{:6d}   {}'.format(x0, x1, robot['x'],
+                                              robot['validez'], tam,
+                                              ancho_frac, ir_max, carril))
+                caja = caja_guia(robot, 'guia {:.2f} x {:+.2f} tam {:.2f}'
+                                 .format(robot['validez'], robot['x'], tam))
             if frame is not None and (vista is not None or carpeta):
-                img = dibujar(det, frame, res, caja, vertical=True)
+                img = dibujar(det_guia, frame, robot, caja, vertical=True)
                 if vista is not None:
                     vista.mostrar(img)
                 if carpeta and time.time() - t_guardado > 1:
