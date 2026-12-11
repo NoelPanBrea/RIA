@@ -36,7 +36,7 @@ class DetectorRobot:
         self.edad_max = cfg_camara['edad_max_s']
         # zona de busqueda (fracciones de la imagen)
         bx0, bx1 = (0, 1)#cfg_robot.get('busqueda_x_frac', (0.1, 0.9)) 
-        by0, by1 = (0, 1)#cfg_robot.get('busqueda_y_frac', (0.0, 0.95))
+        by0, by1 = (0.2, 1)#cfg_robot.get('busqueda_y_frac', (0.0, 0.95))
         self.x0, self.x1 = int(bx0 * self.ancho), int(bx1 * self.ancho)
         self.y0, self.y1 = int(by0 * self.alto), int(by1 * self.alto)
         self.k_linea = cfg_robot.get('kernel_linea_px', 9)    # > ancho de linea
@@ -52,6 +52,8 @@ class DetectorRobot:
         gris = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         _, m = cv2.threshold(gris, self.cfg['umbral_gris'], 255,
                              cv2.THRESH_BINARY)
+        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((self.k_linea,)*2, np.uint8))
+        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((self.k_linea,)*2, np.uint8))
         zona = np.zeros_like(m)
         zona[self.y0:self.y1, self.x0:self.x1] = m[self.y0:self.y1, self.x0:self.x1]
         return img, zona
@@ -81,7 +83,7 @@ class DetectorRobot:
         cx = x + w / 2
         res['caja'] = (x, y, x + w - 1, y + h - 1)
         res['x'] = float(np.clip((cx - self.ancho / 2) / (self.ancho / 2), -1, 1))
-        res['tam'] = w / self.ancho
+        res['tam'] = (w / self.ancho)
         res['validez'] = float(np.clip(relleno, 0, 1))
         res['valido'] = res['validez'] >= self.cfg['validez_min']
         res['desp'] = res['x']

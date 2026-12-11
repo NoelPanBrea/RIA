@@ -16,7 +16,7 @@
       0.55,
       1.0
     ],
-    "umbral_gris": 200,
+    "umbral_gris": 220,
     "bandas": 3,
     "ancho_carril_px": [
       290,
@@ -43,7 +43,7 @@
   },
   "politica": {
     "v_max_m_s": 0.1,
-    "w_max_rad_s": 0.3,
+    "w_max_rad_s": 0.15,
     "escala_v": 1.0,
     "escala_w": 1.0,
     "modelo": "modelos_P3/mejor_genoma_p3.pkl",

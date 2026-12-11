@@ -953,7 +953,7 @@ def conectar(ip, simulado):
     base = rob.readBatteryLevel('base')
     t0 = time.monotonic()
     while not base and time.monotonic() - t0 < 5:
-        time.sleep(0.5)
+        time.sleep(0.1)
         base = rob.readBatteryLevel('base')
     if not base:
         print('batería base: sin dato todavía · teléfono: {} %'.format(rob.readBatteryLevel('phone')))

@@ -58,9 +58,9 @@ RUIDO_TAM = 0.03
 
 # Parámetros del Guía
 V_GUIA_MIN = 0.06   # m/s
-V_GUIA_MAX = 0.16   # m/s
+V_GUIA_MAX = 0.22   # m/s
 ACEL_GUIA = 0.20    # m/s^2
-PROB_PARADA = 0.3   # probabilidad de pararse en cada cambio de velocidad
+PROB_PARADA = 0   # probabilidad de pararse en cada cambio de velocidad
 T_PARADA = 1.0      # s totalmente quieto en cada parada
 
 # Geometría de la pista (P3)

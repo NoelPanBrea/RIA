@@ -351,7 +351,7 @@ class RoboboSeguirEnv(gym.Env):
         g = self.cfg_guia
         edad = ahora - self._t_img
         frame = imagen_bgr(self._img) if self._img is not None else None
-        # frame = cv2.flip(frame, 1)
+        frame = cv2.flip(frame, 1)
 
         # guia: el robot detectado en la imagen (si la imagen es mas vieja
         # que edad_max_s no hay deteccion)
@@ -360,7 +360,7 @@ class RoboboSeguirEnv(gym.Env):
         if visible:
             x0, _, x1, _ = self._robot['caja']
             self._x_ult = self._robot['x']
-            self._tam_ult = tam_normalizado(x1 - x0 + 1,
+            self._tam_ult = 1.3 * tam_normalizado(x1 - x0 + 1,
                                             self.detector_guia.ancho,
                                             g['ancho_ref_frac'])
             self._t_visto = ahora
@@ -380,7 +380,7 @@ class RoboboSeguirEnv(gym.Env):
 
     def _observacion(self, visible, sin_ver, prox):
         return np.array([
-            self._x_ult if self.usar_simulador else -self._x_ult,
+            self._x_ult,
             self._tam_ult,
             1.0 if visible else 0.0,
             min(sin_ver / T_PERDIDO_S, 1.0),
