@@ -60,7 +60,8 @@ RUIDO_TAM = 0.03
 V_GUIA_MIN = 0.06   # m/s
 V_GUIA_MAX = 0.16   # m/s
 ACEL_GUIA = 0.20    # m/s^2
-PROB_PARADA = 0
+PROB_PARADA = 0.3   # probabilidad de pararse en cada cambio de velocidad
+T_PARADA = 1.0      # s totalmente quieto en cada parada
 
 # Geometría de la pista (P3)
 LIMITES = (20, 430, 23, 485)    
@@ -325,13 +326,18 @@ class Guia:
         self.v = 0.0
         self.v_obj = 0.0
         self.t_cambio = 0.0
+        self.frenando = False
 
     def avanzar(self, dt):
         self.t_cambio -= dt
-        if self.t_cambio <= 0.0:
-            if self.rng.random() < PROB_PARADA:
+        if self.frenando and self.v == 0.0:
+            # ya esta parado: espera T_PARADA y sigue
+            self.frenando = False
+            self.t_cambio = T_PARADA
+        if self.t_cambio <= 0.0 and not self.frenando:
+            if self.v > 0.0 and self.rng.random() < PROB_PARADA:
                 self.v_obj = 0.0
-                self.t_cambio = self.rng.uniform(0.5, 1.5)
+                self.frenando = True
             else:
                 self.v_obj = self.rng.uniform(V_GUIA_MIN, V_GUIA_MAX)
                 self.t_cambio = self.rng.uniform(2.0, 6.0)
