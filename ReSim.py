@@ -53,7 +53,7 @@ IR_ANGULOS = [math.radians(a) for a in (-60, -30, 0, 30, 60)]
 IR_ALCANCE_PX = 25.0
 
 # Ruido de percepción
-RUIDO_X = 0.3
+RUIDO_X = 0.1
 RUIDO_TAM = 0.03
 
 # Parámetros del Guía

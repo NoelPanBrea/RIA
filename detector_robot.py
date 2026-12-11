@@ -35,7 +35,7 @@ class DetectorRobot:
         self.ancho, self.alto = cfg_camara['resolucion_px']
         self.edad_max = cfg_camara['edad_max_s']
         # zona de busqueda (fracciones de la imagen)
-        bx0, bx1 = (0.25, 0.75)#cfg_robot.get('busqueda_x_frac', (0.1, 0.9)) 
+        bx0, bx1 = (0, 1)#cfg_robot.get('busqueda_x_frac', (0.1, 0.9)) 
         by0, by1 = (0, 1)#cfg_robot.get('busqueda_y_frac', (0.0, 0.95))
         self.x0, self.x1 = int(bx0 * self.ancho), int(bx1 * self.ancho)
         self.y0, self.y1 = int(by0 * self.alto), int(by1 * self.alto)
